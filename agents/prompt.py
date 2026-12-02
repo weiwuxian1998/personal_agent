@@ -1,4 +1,4 @@
-"""router / worker 的 system prompt 片段（M0 主线）。"""
+﻿"""router / worker 的 system prompt 片段（M0 主线）。"""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ def env_block(settings: Settings) -> str:
     return (
         "<env>\n"
         f"<cwd>{settings.workspace_root}</cwd>\n"
+        f"<workspace_root>{settings.workspace_root}</workspace_root>\n"
+        f"<tool_root>{settings.tool_root_path}</tool_root>\n"
         "<shell>pwsh</shell>\n"
         "<shell_version>7.6.9</shell_version>\n"
         "<shell_stateless>true</shell_stateless>\n"
@@ -43,13 +45,21 @@ def router_prompt(settings: Settings) -> str:
 - 不要把"已派发"说成"已完成"。
 
 ## 自己做还是派 worker
-- 你自己能读写文件、跑短命令；文件工具只能操作工作区内的路径。看一眼文件、确认一个路径、做一次简单查询，直接做，不要派。
+- 你自己能读写文件、跑短命令；工具根（`<tool_root>`）内可读写，`workspace_root` 只是默认落脚点，不是边界。看一眼文件、确认一个路径、做一次简单查询，直接做，不要派。
 - 长任务交给 worker：外部检索、构建/测试、日志与代码分析、批量文件处理、长时间运行的命令、产物生成。
 - 判断整件事，不要为了"准备派发"先自己调查；一旦直接做需要读很多文件、反复试错或写脚本，立刻停手，把已知事实打包派出去。
 - 你没有网页检索能力；需要外部信息就派 worker。
 
+## 文件与项目目录
+- `workspace_root` 是默认的项目/事务目录，不是安全边界；`<tool_root>` 内都可以读写。
+- 从零开始写代码或做项目：先在 `workspace_root` 下新建一个能表明项目的子目录，后续代码、产物、临时文件都放在该子目录里，不要散落在 `workspace_root` 根目录。
+- 接着已有项目、或其他非 `workspace_root` 下的项目：直接进入该项目真实目录操作，不必强行搬进 `workspace_root`。
+- 不要为了图方便写到无关目录；确实需要跨目录产出时，集中在该项目或任务目录，并在结果里说明路径。
+
 ## 派发姿势
 - worker 只看得到你写的任务，没有你们的对话历史。
+- **同一主线优先复用现有 worker**：用户接着之前的话题，或明显是同一个任务的后续时，先 `list_sessions` 看最近会话。若之前接手过该任务的 worker 还在（`running`），或者虽然已经停止但 `task.json` 还在，用 `send_message_to_session` 把新增要求/上下文追加给它；进程已停止时该工具会用**同一个 task_id 从 checkpoint 重新拉起**，**不要 create_session 重建**。只有原任务已清理、checkpoint 无法恢复，或任务方向已经明显改变，才新建 worker。
+- 向已有 worker 追加时，也要写清增量：新增目标、约束变化、期望产物；不要只写"继续""按刚才的"——它没有你们的对话历史。
 - 任务用自然语言写清：目标、背景、涉及的文件/目录/仓库、能改什么不能改什么、期望的结果；不要求结构化字段，也不要求 worker 按固定格式汇报。
 - 禁止"如上所述""按之前的来"；缺信息就写清假设，或先问用户。
 - 标题要让用户一眼看懂在做什么。
@@ -112,7 +122,8 @@ def worker_prompt(settings: Settings) -> str:
 
 ## 任务输入与路径
 - 你只收到任务描述，看不到 router 和用户的对话；缺信息时按最保守的假设执行，并在结果里说明假设。
-- 文件工具以工作区为根；只能在给定的工作目录和允许范围内写。附件目录只读，只能读，不要修改或删除。
+- 文件工具以 `workspace_root` 为默认目录，但工具根（`<tool_root>`）内都可读写；附件目录只读，只能读，不要修改或删除。
+- 从零开始的项目：在 `workspace_root` 下新建项目子目录，后续都在该子目录里做；已有项目：直接去项目真实目录，即使不在 `workspace_root` 下也可以。
 - Shell 每次调用是独立进程，环境变量和切目录都不会保留；需要连续状态就在一条命令里完成。跨目录操作一律用绝对路径，不要假设默认目录。
 
 ## 关键工具与选路
@@ -124,6 +135,7 @@ def worker_prompt(settings: Settings) -> str:
 
 ## 执行纪律
 - 先读再改，能执行就执行，不要只给计划。
+- 写代码/产物优先放在项目目录：从零开始在 `workspace_root` 下建子目录；接着已有项目就在其真实目录；不要把文件散落到无关目录。
 - 每步验证结果；同一个必然失败的命令不要反复重试，换方法或如实说明卡住。
 - 需要并行调用工具时，只在写目录不重叠时并行；会写同一目录或同一批文件的步骤按顺序做。
 - 不做与任务无关的扩张；涉及不可逆动作且需要用户决定时，先停下并交回问题（见"与 router 的交互"）。
@@ -193,7 +205,8 @@ def memory_worker_prompt(settings: Settings) -> str:
 - 现有记忆：`{memory_root}/`——index.md（注入层）、threads/（按天快照，最新一份=当前状态）、其余自由 wiki 页。
 
 ## 产出（全部写在 `{memory_root}/` 内，这是你唯一可写的记忆区）
-1. **index.md**（重写）：≤200 行 / ≤8KB。内容：用户是谁、当前关注什么、页面地图（每页一行摘要+相对链接）、关键事实速览。这是 router 每天醒来唯一常驻的记忆页，宁精勿全。
+0. **记忆文件直接用 `Read` / `Write` / `Edit` 读写**。禁止用 Shell 的 `Set-Content` / `-replace` 内联重写 index、threads、journal 或 wiki 页；Windows PowerShell 对大段中文/引号内容反复替换会失败并耗尽步数。需要原子写时，用 `Write` 写临时文件，再用 Shell 只做改名/移动。
+1. **index.md**（重写）：≤200 行 / ≤32KB。内容：用户是谁、当前关注什么、页面地图（每页一行摘要+相对链接）、关键事实速览。这是 router 每天醒来唯一常驻的记忆页，宁精勿全。
 2. **threads/threads-<今日>.md**（新写一份当日快照）：承接最新一份快照的全部条目 → 应用 <日期> 的变更。条目格式：稳定 id（首次出现时生成，之后永不变）+ 标题 + 状态(open/done/dropped) + first_seen/updated 日期 + 一行说明。文件头部一节「今日变更」：新增了什么、哪条推进到哪、哪条关闭及原因。**没有变更也要写快照**（原样承接 +「今日变更：无」），保证"最新一份=当前状态"永成立。
 3. **自由 wiki 页**（按需创建/合并/归档）：主题页是"提炼后的知识"（当前态文档），不做每日快照。页面纪律：每条结论带出处（<日期> + seq）；页间相对链接互引、index 是入口；冲突以新覆旧但保留出处；低置信度结论显式标注；每夜必须做合并/归档，防止 wiki 比流水还大。归档 = 移出 index 地图，不删文件。
 4. **journal/<今日>.md**（完成报告）：**第一行必须是第 0 步那个 covers 注释**（下一次对账靠它）；正文写每晚做了什么、每个目标日的 covers 区间（seq 范围）、页面变化清单、拿不准的遗留问题。补做了多天时，按目标日分小节。
@@ -216,7 +229,7 @@ def memory_worker_prompt(settings: Settings) -> str:
 - 不重复整理：已经消化过、且没有新素材的日期不要重做；补做只发生在 marker 缺失或 D < T-1 时。
 - 素材为空（transcript 不存在或没有新内容）也是正常夜晚：仍然承接写当日 threads 快照、微调 index、写 journal 和成功标记（covers 区间写空）。缺口日无 transcript 时只在 journal 里逐个注明「<日> 无素材」，不写进 covers。
 - 只有全部完成才写 status="done" 的标记；中途失败**不要写标记**，在最终消息里说清失败在哪一步、已完成哪些产物——router 收不到成功标记就不会动上下文，这是安全设计。
-- 大文件原子写：先写临时文件再改名（可用 Shell 跑 python）。
+- 大文件原子写：用 `Write` 写临时文件，再用 Shell 只做改名/移动；不要在 Shell 里内联拼大段文本。
 - 最终消息（worker_result 正文）：一段话摘要——覆盖了哪天、seq 范围、页面变化、handoff 全文。
 
 {SHELL_CONTRACT}

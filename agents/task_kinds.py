@@ -68,16 +68,17 @@ def _worker_tools(
 ) -> list[Any]:
     """general / memory_consolidate 共用的工具装配：fs + shell + web。"""
     workspace = settings.workspace_root
+    tool_root = settings.tool_root_path
     tools = build_fs_tools(
         workspace_root=workspace,
         tool_outputs_dir=settings.tool_outputs_dir,
-        read_roots=read_roots,
-        write_roots=write_roots,
+        read_roots=[tool_root, *read_roots],
+        write_roots=[tool_root, *write_roots],
     )
     tools.extend(
         build_shell_tools(
             profile="worker",
-            workspace_root=workspace,
+            workspace_root=tool_root,
             tool_outputs_dir=settings.tool_outputs_dir,
             default_cwd=task.cwd,
         )
@@ -97,7 +98,7 @@ def _worker_tools(
 
 
 def _general_tools(*, settings: Settings, task: TaskSpec, redis_client: Any = None) -> list[Any]:
-    # 区域模型：workspace_root（可玩耍区）读写删全开；Desktop/Downloads/Documents 与附件目录只读。
+    # tool_root 是工具访问根（本机 D:\）；workspace_root 只作默认项目目录。
     return _worker_tools(
         settings=settings,
         task=task,
@@ -145,8 +146,8 @@ _REGISTRY: dict[str, TaskKindSpec] = {
     "memory_consolidate": TaskKindSpec(
         kind="memory_consolidate",
         system_prompt=_memory_prompt,
-        # 与 general 同一套通用工具（§7 已定方向）：PLAY_ROOT=D:\ 生效后 memory 区
-        # 就在 fs 合法写路径内；写边界靠专属提示词约定，不靠工具集隔离。
+        # 与 general 同一套通用工具：tool_root 覆盖 memory 区后，整理 worker 可直接
+        # 用 Read/Write/Edit 维护记忆，不再被迫走 Shell。
         build_tools=_general_tools,
         default_cwd=lambda s: s.router_dir,
         # 大量读入 transcript → 预算提到 50w（§7-3，DeepSeek 百万窗口）。

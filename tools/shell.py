@@ -643,6 +643,29 @@ def _execute(
         shell_name=info.name,
     )
     if error is None:
+        # 空输出：exit_code 0 但 stdout/stderr 都没有实质内容。
+        # 模型看到「成功但无信息」时无法判断这条路是否已走到头，
+        # 会换参数反复重试直到撞 recursion_limit（见 11-26 / 11-30 两次事故）。
+        # 这里给明确 error_class，让模型知道「换方法或收尾」。
+        if not combined.strip():
+            body["ok"] = False
+            fp = fingerprint(info.name, command, "empty_output", "empty_output")
+            same_fp_count, attempt = _RETRY.record_failure(
+                normalize_command_for_fingerprint(command), fp
+            )
+            body.update(
+                {
+                    "error_class": "empty_output",
+                    "fingerprint": fp,
+                    "hint": "这条命令没有任何输出（exit_code 0 但 stdout/stderr 为空）。"
+                    "不要换参数重试同一件事，换方法或直接收尾。",
+                    "retryable": False,
+                    "attempt": attempt,
+                    "same_fp_count": same_fp_count,
+                    "message": "命令执行成功但没有产生任何输出",
+                }
+            )
+            return body
         body["ok"] = True
         _RETRY.record_success(normalize_command_for_fingerprint(command))
         return body

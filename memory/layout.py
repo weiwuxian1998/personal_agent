@@ -1,4 +1,4 @@
-"""记忆设计的目录布局（docs/MEMORY_DESIGN.md §6 目录树）。
+﻿"""记忆设计的目录布局（docs/MEMORY_DESIGN.md §6 目录树）。
 
 config.py 是冻结文件（契约 §11 变更流程），新增目录一律在这里派生：
 
@@ -36,7 +36,7 @@ def ledger_dir(settings: Settings) -> Path:
 
 # ---------------------------------------------------------------- 记忆区
 def index_path(settings: Settings) -> Path:
-    """注入层唯一常驻页 `index.md`（§6.1：≤200 行 / ≤8KB）。"""
+    """注入层唯一常驻页 `index.md`（§6.1：≤200 行 / ≤32KB）。"""
     return Path(settings.memory_dir) / "index.md"
 
 

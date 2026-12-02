@@ -176,7 +176,8 @@ notepad .env
 | `LLM_SUPPORTS_VISION` | 可选 | 可选 | 文本模型保持 `false`；换视觉模型时改 `true` |
 | `DEEPSEEK_SEARCH_API_KEY` | 不需要 | 可选 | WebSearch/WebFetch 专用，和 LLM Key 物理隔离；不填则返回 `not_configured` |
 | `DATA_DIR` | 可选 | 可选 | 运行数据根目录，默认 `%USERPROFILE%\.assistant` |
-| `WORKSPACE_ROOT` | 可选 | 可选 | 助手可写工作区，默认 `%USERPROFILE%\assistant-workspace` |
+| `WORKSPACE_ROOT` | 可选 | 可选 | 默认项目/事务目录，默认 `%USERPROFILE%\assistant-workspace` |
+| `TOOL_ROOT` | 可选 | 可选 | 文件/Shell 工具访问根；留空 = `WORKSPACE_ROOT`；本机整盘放开可设 `D:\` |
 
 **注意 `.env.example` 的默认值**：`LLM_SUPPORTS_VISION=false` 是给 `deepseek-flash` 这类文本模型的；`config.py` 的类默认值是 `true`，但 `.env` 里的显式值会覆盖它。部署时以 `.env` 为准，不要改 `config.py`。
 
@@ -419,9 +420,10 @@ Test-Path 'D:\chrome-win64\chrome.exe'
 | SQLite | `%USERPROFILE%\.assistant\db\assistant.db` |
 | worker 任务目录 | `%USERPROFILE%\.assistant\workers\` |
 | 飞书附件收件箱 | `%USERPROFILE%\.assistant\inbox\` |
-| 助手可写工作区 | `%USERPROFILE%\assistant-workspace` |
+| 默认项目/事务目录 | `%USERPROFILE%\assistant-workspace` |
+| 工具访问根 | 默认同 `WORKSPACE_ROOT`；可设 `TOOL_ROOT=D:\` 放开整盘 |
 
-改 `DATA_DIR` / `WORKSPACE_ROOT` 时，两处路径都要是绝对路径或可展开的 `%VAR%` / `~` 路径；`config.py` 会展开，不要写相对路径。
+改 `DATA_DIR` / `WORKSPACE_ROOT` / `TOOL_ROOT` 时，路径都要是绝对路径或可展开的 `%VAR%` / `~` 路径；`config.py` 会展开，不要写相对路径。
 
 ### 5.3 行为约定
 

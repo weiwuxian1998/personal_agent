@@ -56,6 +56,19 @@ def _load_task(task_id: str) -> TaskSpec:
     return TaskSpec.from_json(path.read_text(encoding="utf-8"))
 
 
+def _load_resume_text(task_id: str) -> str:
+    """读取 send_message_to_session 写入的恢复输入；不存在则返回空串。"""
+    path = settings.workers_dir / task_id / "resume.json"
+    if not path.exists():
+        return ""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return str(payload.get("text") or "").strip()
+    except (OSError, ValueError, TypeError):
+        logger.warning("resume.json 读取失败 task=%s", task_id, exc_info=True)
+        return ""
+
+
 def _run_agent(
     task: TaskSpec,
     *,
@@ -63,6 +76,7 @@ def _run_agent(
     control: WorkerControl | None = None,
     redis_client: redis.Redis | None = None,
     on_round: Any = None,
+    resume_text: str = "",
 ) -> str:
     graph = build_worker(
         task=task,
@@ -72,10 +86,19 @@ def _run_agent(
         redis_client=redis_client,
         on_round=on_round,
     )
+    # 恢复时把 router 的增量要求和原任务一起作为下一轮输入：
+    # checkpoint 里已有前文时是追加，没有 checkpoint 时原任务还能提供兜底上下文。
+    user_text = task.prompt
+    if resume_text:
+        user_text = (
+            "继续原来的任务。\n\n"
+            f"原任务：\n{task.prompt}\n\n"
+            f"router 追加要求：\n{resume_text}"
+        )
     # stream 而非 invoke：模型思考、工具调用及结果逐步实时落日志，任务失败时日志里有现场。
     messages = stream_agent_steps(
         graph,
-        {"messages": [{"role": "user", "content": task.prompt}]},
+        {"messages": [{"role": "user", "content": user_text}]},
         {
             "configurable": {"thread_id": f"worker:{task.task_id}"},
             "recursion_limit": settings.worker_recursion_limit,
@@ -166,13 +189,14 @@ def main() -> int:
 
     try:
         task = _load_task(args.task)
+        resume_text = _load_resume_text(task.task_id)
     except Exception:
         logger.error("读取任务失败\n%s", traceback.format_exc())
         return 2
 
     current_trace_id.set(task.trace_id)
     current_task_id.set(task.task_id)
-    logger.info("开始任务 task=%s title=%s", task.task_id, task.title)
+    logger.info("开始任务 task=%s title=%s resume=%s", task.task_id, task.title, bool(resume_text))
 
     # CUA：环境准备（启动内核）不是模型工具，由运行时按配置执行；只关闭本次拉起的实例。
     browser_state: dict | None = None
@@ -238,6 +262,7 @@ def main() -> int:
                 control=control,
                 redis_client=redis_client,
                 on_round=lambda: store.touch_session(session_id),
+                resume_text=resume_text,
             )
         finally:
             if checkpointer_ctx is not None:

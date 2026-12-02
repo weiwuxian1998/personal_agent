@@ -596,9 +596,9 @@ def build_fs_tools(
             )
         if old_string == new_string:
             return tool_error(
-                "invalid_args",
+                "noop_edit",
                 "old_string 与 new_string 相同，没有可替换内容",
-                hint="确认要改成什么。",
+                hint="你不需要修改，请继续或收尾。",
             )
         try:
             raw = target.read_bytes()

@@ -35,20 +35,21 @@ def build_router(
 ):
     tools = [build_reply_user_tool(bus=outbox, redis_client=redis_client)]
     tools.extend(build_session_tools(session_service))
-    # 区域模型：workspace_root（可玩耍区）读写删全开；Desktop/Downloads/Documents 与附件目录只读。
+    # tool_root 是工具访问根（本机 D:\）；workspace_root 只是默认项目目录/落脚点。
     workspace = settings.workspace_root
+    tool_root = settings.tool_root_path
     tools.extend(
         build_fs_tools(
             workspace_root=workspace,
             tool_outputs_dir=settings.tool_outputs_dir,
-            read_roots=[*settings.readonly_root_paths, settings.inbox_dir],
-            write_roots=[workspace],
+            read_roots=[tool_root, *settings.readonly_root_paths, settings.inbox_dir],
+            write_roots=[tool_root],
         )
     )
     tools.extend(
         build_shell_tools(
             profile="router",
-            workspace_root=workspace,
+            workspace_root=tool_root,
             tool_outputs_dir=settings.tool_outputs_dir,
             default_cwd=workspace,
         )

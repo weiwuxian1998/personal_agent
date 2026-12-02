@@ -170,6 +170,26 @@ class SessionService:
         self.checkpointer = checkpointer
 
     # ------------------------------------------------------------------ create
+    def _spawn_worker_process(self, task_id: str) -> subprocess.Popen:
+        """启动同一个 task_id 的 worker 进程；resume 与 create 共用。"""
+        log_path = self.settings.logs_dir / f"worker-{task_id}.log"
+        env = os.environ.copy()
+        with open(log_path, "ab") as log_file:
+            return subprocess.Popen(
+                [
+                    self.settings.python_exe(),
+                    "-u",
+                    str(self.repo_root / "worker_runner.py"),
+                    "--task",
+                    task_id,
+                ],
+                cwd=str(self.repo_root),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                creationflags=CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            )
+
     def create_session(
         self,
         prompt: str,
@@ -233,24 +253,8 @@ class SessionService:
         task_dir.mkdir(parents=True, exist_ok=True)
         (task_dir / "task.json").write_text(task.to_json(), encoding="utf-8")
 
-        log_path = self.settings.logs_dir / f"worker-{task_id}.log"
-        env = os.environ.copy()
         try:
-            with open(log_path, "ab") as log_file:
-                proc = subprocess.Popen(
-                    [
-                        self.settings.python_exe(),
-                        "-u",   # 日志实时落盘：父进程已把 stdout 重定向到 workers 日志
-                        str(self.repo_root / "worker_runner.py"),
-                        "--task",
-                        task_id,
-                    ],
-                    cwd=str(self.repo_root),
-                    env=env,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    creationflags=CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-                )
+            proc = self._spawn_worker_process(task_id)
         except OSError as exc:
             self.store.set_status(session_id, "error")
             return {"ok": False, "error_class": "spawn_failed", "message": str(exc), "task_id": task_id}
@@ -434,21 +438,72 @@ class SessionService:
     def send_message_to_session(self, session_id: str, text: str) -> dict:
         sid = _norm_session_id(session_id)
         task_id = sid.split(":", 1)[1]
-        if not self.store.get_session(sid):
+        session = self.store.get_session(sid)
+        if not session:
             return {"ok": False, "error_class": "not_found", "message": f"会话不存在: {sid}"}
-        self.bus.ensure_worker_group(task_id)
-        event = new_event(
-            "router_message",
-            "router",
-            {"task_id": task_id, "reply_to": ulid(), "text": text},
-            trace_id=current_trace_id.get() or ulid(),
-        )
-        self.bus.xadd(event, stream=worker_stream(task_id), maxlen=200)
+        if not str(text or "").strip():
+            return {
+                "ok": False,
+                "error_class": "empty_message",
+                "message": "追加指令不能为空。",
+                "hint": "写清新增目标、约束变化或期望产物。",
+            }
+
+        # 进程还在：走原来的指令流，不重建。
+        if session.pid and _pid_alive(session.pid):
+            self.bus.ensure_worker_group(task_id)
+            event = new_event(
+                "router_message",
+                "router",
+                {"task_id": task_id, "reply_to": ulid(), "text": text},
+                trace_id=current_trace_id.get() or ulid(),
+            )
+            self.bus.xadd(event, stream=worker_stream(task_id), maxlen=200)
+            return {
+                "ok": True,
+                "queued": True,
+                "task_id": task_id,
+                "note": "已写入 worker 指令流；worker 下一轮模型调用前会读到并执行。",
+            }
+
+        # 进程已经退出（stopped / done / error / 进程消失）：用同一个 task_id
+        # 从 checkpoint 重新拉起，并把这句追加要求作为下一轮输入，避免新建会话。
+        task_file = self.settings.workers_dir / task_id / "task.json"
+        if not task_file.exists():
+            return {
+                "ok": False,
+                "error_class": "task_missing",
+                "message": f"会话 {sid} 的 task.json 不存在，无法恢复。",
+                "hint": "重新 create_session；不要对已清理的任务继续追加。",
+            }
+        resume_file = task_file.parent / "resume.json"
+        try:
+            resume_file.write_text(
+                json.dumps({"text": str(text).strip()}, ensure_ascii=False), encoding="utf-8"
+            )
+        except OSError as exc:
+            return {"ok": False, "error_class": "resume_write_failed", "message": str(exc)}
+        try:
+            self.redis.delete(stop_key(task_id))
+        except Exception:
+            logger.warning("清理旧 stop_key 失败 task=%s", task_id, exc_info=True)
+        try:
+            proc = self._spawn_worker_process(task_id)
+        except OSError as exc:
+            return {
+                "ok": False,
+                "error_class": "spawn_failed",
+                "message": str(exc),
+                "task_id": task_id,
+            }
+        self.store.set_status(sid, "running")
+        self.store.set_pid(sid, proc.pid, _process_started_at(proc.pid))
         return {
             "ok": True,
             "queued": True,
+            "woken": True,
             "task_id": task_id,
-            "note": "已写入 worker 指令流；worker 下一轮模型调用前会读到并执行。",
+            "note": "worker 已用同一 task_id 从 checkpoint 重新拉起，追加要求已放入恢复输入。",
         }
 
     def stop_command(self, task_id: str) -> dict:
@@ -577,7 +632,7 @@ def build_session_tools(service: SessionService) -> list[Any]:
 
     @tool
     def send_message_to_session(session_id: str, text: str) -> dict:
-        """向某个 worker 追加一条指令（v1 仅写入其指令流，worker 尚未消费）。"""
+        """向某个 worker 追加指令：进程还在就排队；已停止则用同一 task_id 从 checkpoint 重新拉起。"""
         return service.send_message_to_session(session_id, text)
 
 

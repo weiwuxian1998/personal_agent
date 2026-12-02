@@ -107,7 +107,8 @@ copy .env.example .env
 | `LLM_API_KEY` | 不需要 | 必填 | DeepSeek key；`LLM_BASE_URL` / `LLM_MODEL` 默认即可 |
 | `DEEPSEEK_SEARCH_API_KEY` | 不需要 | 可选 | WebSearch/WebFetch 专用（与 LLM key 物理隔离）；不填则返回 `not_configured`，不影响其它功能 |
 | `DATA_DIR` | 可选 | 可选 | 运行数据根目录，默认 `%USERPROFILE%\.assistant`（SQLite、日志、收件箱） |
-| `WORKSPACE_ROOT` | 可选 | 可选 | 助手可写工作区，默认 `%USERPROFILE%\assistant-workspace` |
+| `WORKSPACE_ROOT` | 可选 | 可选 | 默认项目/事务目录，默认 `%USERPROFILE%\assistant-workspace` |
+| `TOOL_ROOT` | 可选 | 可选 | 文件/Shell 工具访问根；留空 = `WORKSPACE_ROOT`；本机整盘放开可设 `D:\` |
 
 其余字段保持 `.env.example` 默认值即可。凭证也可放仓库外：设环境变量 `ASSISTANT_ENV_FILE` 指向该文件。
 

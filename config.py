@@ -111,7 +111,12 @@ class Settings(BaseSettings):
 
     # ---------- 运行目录（与代码分离，文档 §2.3） ----------
     data_dir: Path = Path.home() / ".assistant"
+    # workspace_root 是默认落脚点/项目目录，不是安全边界：从零开始的任务在这里
+    # 新建项目子目录；已有项目则直接去项目真实目录。
     workspace_root: Path = Path.home() / "assistant-workspace"
+    # tool_root 是文件/Shell 工具的访问根。留空 = 仅 workspace_root；
+    # 本机要放开整个 D 盘时设 TOOL_ROOT=D:\。
+    tool_root: str = ""
     # worker 进程入口；默认用当前解释器（必须是 conda env `feishu`）
     worker_python: str = ""
 
@@ -201,8 +206,8 @@ class Settings(BaseSettings):
     log_rotate_check_s: int = 60
 
     # ---------- 文件区域（§7.1 / B3）----------
-    # workspace_root = 可玩耍区：读写删全放开的唯一区域；Shell 默认 cwd 也指向这里。
-    # 把助手整体搬到 D 盘时配成 `D:\agent`（或 `D:\`），所有工具与 Shell cwd 同步生效。
+    # workspace_root 是默认项目/事务目录；tool_root 才是工具访问边界（留空=workspace_root）。
+    # 本机设 TOOL_ROOT=D:\ 后，整个 D 盘可读写，workspace_root 仍只作为新建项目的默认落脚点。
     # 只读区：默认用户主目录下的 Desktop / Downloads / Documents；可增删（相对名或绝对路径）。
     # 写/删一律拒绝，只有 Read/Glob/Grep 能进去。
     readonly_roots: list[str] = []
@@ -223,6 +228,14 @@ class Settings(BaseSettings):
     cua_wait_max_ms: int = 5000
 
     # ---------- 派生路径 ----------
+    @property
+    def tool_root_path(self) -> Path:
+        """文件/Shell 工具的访问根；未配置时退回 workspace_root。"""
+        raw = str(self.tool_root or "").strip()
+        if not raw:
+            return self.workspace_root
+        return _expand_path(raw)
+
     @property
     def readonly_root_paths(self) -> list[Path]:
         """只读区列表（真实绝对路径）；飞书附件目录由调用方另外追加。"""

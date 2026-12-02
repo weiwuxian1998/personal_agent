@@ -92,6 +92,15 @@ export function MessageList({ messages }: { messages: MessageView[] }) {
             )}
             {m.truncated && <span className="dim small">截断，共 {m.content_chars?.toLocaleString()} 字</span>}
           </div>
+          {m.reasoning && (
+            <details className="reasoning">
+              <summary>
+                思考过程 · {m.reasoning_chars ?? m.reasoning.length} 字
+                {m.reasoning_truncated ? "（已截断）" : ""}
+              </summary>
+              <div className="reasoning-body">{m.reasoning}</div>
+            </details>
+          )}
           {m.content && <div className={`msg-body ${m.role === "tool" ? "tool" : ""}`}>{m.content}</div>}
           {m.tool_calls?.filter((c) => c.args_preview).map((c, j) => (
             <details key={j}>

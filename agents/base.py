@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import Any, Sequence
 
 import httpx
@@ -49,8 +50,36 @@ def last_ai_text(messages: Sequence[Any]) -> str:
     return ""
 
 
+# httpx 响应钩子与 LangGraph 的模型节点不一定在同一个线程里执行，
+# ContextVar 在跨线程时可能读不到；这里用进程内缓冲兜底（一个 agent 进程
+# 同一时刻只跑一次模型调用，不需要按请求区分）。
+_REASONING_LOCK = threading.Lock()
+_REASONING_PARTS: list[str] = []
+
+
+def _remember_reasoning(data: Any) -> None:
+    parts: list[str] = []
+    for choice in (data or {}).get("choices") or []:
+        message = choice.get("message") or {}
+        reasoning = message.get("reasoning_content") or message.get("reasoning")
+        if reasoning:
+            parts.append(str(reasoning))
+    if parts:
+        text = "\n".join(parts)
+        last_llm_reasoning.set(text)
+        with _REASONING_LOCK:
+            _REASONING_PARTS.append(text)
+
+
+def _take_reasoning() -> str:
+    with _REASONING_LOCK:
+        buffered = "\n".join(_REASONING_PARTS).strip()
+        _REASONING_PARTS.clear()
+    return buffered or (last_llm_reasoning.get() or "").strip()
+
+
 def _capture_reasoning(response: httpx.Response) -> None:
-    """httpx 响应钩子：从 chat/completions 原始 JSON 里抢救 `reasoning_content`。
+    """httpx 同步响应钩子：从 chat/completions 原始 JSON 里抢救 `reasoning_content`。
 
     langchain-openai 1.7.4 转 AIMessage 时会丢弃该字段（契约 §14-46），要看到
     模型思考只能在这里截获。解析失败不影响请求本身。
@@ -58,22 +87,84 @@ def _capture_reasoning(response: httpx.Response) -> None:
     try:
         if "/chat/completions" not in str(response.request.url):
             return
-        # SSE 流式响应不缓冲，只有非流式 JSON 才解析；钩子触发时 body 尚未读取，
-        # 必须先 read()（openai SDK 随后会再读，read() 幂等，无副作用）。
         if "json" not in response.headers.get("content-type", ""):
             return
+        # 钩子触发时 body 尚未读取，必须先 read()（openai SDK 随后会再读，幂等）。
         response.read()
-        data = response.json()
-        parts: list[str] = []
-        for choice in data.get("choices") or []:
-            message = choice.get("message") or {}
-            reasoning = message.get("reasoning_content") or message.get("reasoning")
-            if reasoning:
-                parts.append(str(reasoning))
-        if parts:
-            last_llm_reasoning.set("\n".join(parts))
+        _remember_reasoning(response.json())
     except Exception:
         pass
+
+
+async def _capture_reasoning_async(response: httpx.Response) -> None:
+    """异步客户端版本；agent 在 async 路径调用模型时也要能截获。"""
+    try:
+        if "/chat/completions" not in str(response.request.url):
+            return
+        if "json" not in response.headers.get("content-type", ""):
+            return
+        await response.aread()
+        _remember_reasoning(response.json())
+    except Exception:
+        pass
+
+
+class ReasoningChatOpenAI(ChatOpenAI):
+    """ChatOpenAI + 第三方 reasoning_content 保留。
+
+    langchain-openai 在流式 chunk 里会丢掉厂商的 ``reasoning_content``；
+    agent 走 graph.stream 时模型实际走的是流式接口，因此只靠 httpx 的
+    非流式响应钩子看不到思考过程。这里在 chunk 转换后把思维片段塞回
+    ``additional_kwargs``，最终 AIMessage/checkpoint 就能保留完整的 reasoning。
+    """
+
+    def _convert_chunk_to_generation_chunk(
+        self,
+        chunk: dict[str, Any],
+        default_chunk_class: type,
+        base_generation_info: dict[str, Any] | None,
+    ):
+        result = super()._convert_chunk_to_generation_chunk(
+            chunk, default_chunk_class, base_generation_info
+        )
+        if result is None:
+            return result
+        try:
+            choices = chunk.get("choices") or []
+            delta = (choices[0] or {}).get("delta") if choices else {}
+            reasoning = (delta or {}).get("reasoning_content") or (delta or {}).get("reasoning")
+            if reasoning:
+                existing = str(result.message.additional_kwargs.get("reasoning_content") or "")
+                result.message.additional_kwargs["reasoning_content"] = existing + str(reasoning)
+        except Exception:
+            pass
+        return result
+
+    def _get_request_payload(self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any) -> dict:
+        """把历史 AIMessage 的 reasoning_content 回传给支持思考的端点。
+
+        官方 ChatOpenAI 只按 OpenAI 标准字段构造请求，会丢掉 reasoning_content；
+        DeepSeek/Ark 的 Agent 多轮工具调用需要把上一轮 assistant 的思考内容
+        原样带回，否则推理链会断。这里只在 assistant 消息上补该字段。
+        """
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        try:
+            messages = self._convert_input(input_).to_messages()
+            for lc_message, request_message in zip(messages, payload.get("messages") or []):
+                if not isinstance(lc_message, AIMessage):
+                    continue
+                if request_message.get("role") != "assistant":
+                    continue
+                kwargs_dict = getattr(lc_message, "additional_kwargs", None) or {}
+                reasoning = str(
+                    kwargs_dict.get("reasoning_content") or kwargs_dict.get("reasoning") or ""
+                ).strip()
+                if reasoning:
+                    request_message["reasoning_content"] = reasoning
+        except Exception:
+            # 回传失败不能影响正常请求；最坏退化为原来的无 reasoning 请求。
+            pass
+        return payload
 
 
 def build_chat_model(settings: Settings) -> ChatOpenAI:
@@ -93,10 +184,12 @@ def build_chat_model(settings: Settings) -> ChatOpenAI:
     if extra_body:
         kwargs["extra_body"] = extra_body
     if not settings.llm_thinking_disabled:
-        # 思考开启时挂 httpx 钩子截获 reasoning_content（模型日志可见，见 middleware.py）。
+        # 思考开启时挂 httpx 钩子截获非流式响应里的 reasoning_content；
+        # 流式 chunk 由 ReasoningChatOpenAI 另外保留。
         # httpx 默认 trust_env=True，环境代理行为不变。
         kwargs["http_client"] = httpx.Client(event_hooks={"response": [_capture_reasoning]})
-    return ChatOpenAI(**kwargs)
+        kwargs["http_async_client"] = httpx.AsyncClient(event_hooks={"response": [_capture_reasoning_async]})
+    return ReasoningChatOpenAI(**kwargs)
 
 
 def build_agent(
@@ -137,9 +230,18 @@ def _log_stream_message(logger: logging.Logger, node: str, message: Any) -> None
     lines: list[str] = []
     if getattr(message, "type", "") == "ai":
         # 思考内容由 httpx 钩子截获（langchain-openai 会丢弃，契约 §14-46），读走即清空。
-        reasoning = (last_llm_reasoning.get() or "").strip()
+        reasoning = _take_reasoning()
         last_llm_reasoning.set("")
+        if not reasoning:
+            kwargs = getattr(message, "additional_kwargs", None) or {}
+            reasoning = str(kwargs.get("reasoning_content") or kwargs.get("reasoning") or "").strip()
         if reasoning:
+            # 同步写回 AIMessage：checkpoint、transcript 和前端消息视图都能读到；
+            # langchain-openai 不会把它回传到下一次 chat/completions 请求。
+            try:
+                message.additional_kwargs["reasoning_content"] = reasoning
+            except Exception:
+                pass
             lines.append(f"思考：{_clip(reasoning, _LOG_CLIP_REASONING)}")
         for call in getattr(message, "tool_calls", None) or []:
             if isinstance(call, dict):

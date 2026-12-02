@@ -83,6 +83,13 @@ def _message_view(message: Any, *, max_chars: int) -> dict:
         view["content_chars"] = len(text)
     else:
         view["content"] = text
+    kwargs = getattr(message, "additional_kwargs", None) or {}
+    reasoning = str(kwargs.get("reasoning_content") or kwargs.get("reasoning") or "").strip()
+    if reasoning:
+        view["reasoning"] = reasoning[:max_chars]
+        if len(reasoning) > max_chars:
+            view["reasoning_truncated"] = True
+            view["reasoning_chars"] = len(reasoning)
     return view
 
 

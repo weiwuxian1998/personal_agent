@@ -105,6 +105,7 @@ copy .env.example .env
 | `POSTGRES_DSN` | 必填 | 必填 | `postgresql://postgres:你的密码@127.0.0.1:5432/assistant` |
 | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 不需要 | 必填 | 飞书开放平台 → 应用凭证 |
 | `LLM_API_KEY` | 不需要 | 必填 | DeepSeek key；`LLM_BASE_URL` / `LLM_MODEL` 默认即可 |
+| `LLM_THINKING_DISABLED` | 可选 | 可选 | `true` 关闭思考；`false` 开启，reasoning_content 会显示在 Router/Worker 消息和日志 |
 | `DEEPSEEK_SEARCH_API_KEY` | 不需要 | 可选 | WebSearch/WebFetch 专用（与 LLM key 物理隔离）；不填则返回 `not_configured`，不影响其它功能 |
 | `DATA_DIR` | 可选 | 可选 | 运行数据根目录，默认 `%USERPROFILE%\.assistant`（SQLite、日志、收件箱） |
 | `WORKSPACE_ROOT` | 可选 | 可选 | 默认项目/事务目录，默认 `%USERPROFILE%\assistant-workspace` |
@@ -144,7 +145,7 @@ python protocol_adapter.py
 - `GET /` 返回控制台页面（总览 / Router 上下文 / Workers / 定时四个页签）。若 dist 未构建，返回 JSON 占位说明。
 - 全新部署没有历史数据时各页显示空态，属正常。
 
-控制台默认只读：SQLite 以 `mode=ro` 打开，Redis 除 `POST /api/messages` 外不写。总览页的对话框支持网页发送：消息会进入 router，并调用飞书 API 发一条 `【网页】` 镜像到当前会话，手机端也能看到；助理回复继续由 gateway 推送。助理回复里提到的本地文件、`products` 和飞书附件会显示为文件卡片，点击可预览图片/PDF/音视频/文本；Markdown 会渲染成排版后的正文，HTML 会在 sandbox iframe 中渲染（两者都先经 DOMPurify 清洗）。`GET /api/files` 只允许 workspace、inbox、tool_outputs、workers 内的文件。该接口**无鉴权**，请保持绑定 127.0.0.1，不要暴露公网。
+控制台默认只读：SQLite 以 `mode=ro` 打开，Redis 除 `POST /api/messages` 外不写。总览页的对话框支持网页发送：消息会进入 router，并调用飞书 API 发一条 `【网页】` 镜像到当前会话，手机端也能看到；助理回复继续由 gateway 推送。输入框会随内容自动增高；直接从资源管理器粘贴文件会保存到 `WORKSPACE_ROOT/upload_files/<日期>/`，直接粘贴 `@D:\项目\文件.md` 或绝对路径则先校验本地文件，存在时只引用路径、不复制文件。助理回复里的本地文件、`products`、飞书附件和网页附件会显示为文件卡片，点击后在右侧分栏预览图片/PDF/音视频/文本；Markdown 渲染为正文，HTML 在 sandbox iframe 中加载原始文件。`GET /api/files` 的访问范围是 workspace、inbox、tool_outputs、workers 和 `TOOL_ROOT`。该接口**无鉴权**，请保持绑定 127.0.0.1，不要暴露公网。
 
 ### 2.7 （可选）完整飞书机器人
 
@@ -172,7 +173,7 @@ python protocol_adapter.py
 | 8 | 页面 | 浏览器打开 `http://127.0.0.1:8765` | 渲染控制台，对话框可输入并发送 |
 | 9 | （完整部署）gateway | `scripts\status-gateway.cmd` | 进程存在、日志有 `connected to wss` |
 | 10 | （完整部署）端到端 | 飞书给机器人发一条消息 | 收到回复；`/api/status` 中 outbox 无持续积压 |
-| 11 | 文件预览 | 控制台对话里点击文件卡片 | 文本/图片/PDF 能在弹层预览，越界路径返回 403 |
+| 11 | 文件预览 | 控制台对话里点击文件卡片 | 文本/图片/PDF/HTML 能在右侧分栏预览，越界路径返回 403 |
 
 注意：`scripts/check_adapter.py` 是**开发验收脚本**，断言里要求已有历史会话数据（`sessions.total > 0`），**不适合空库的全新部署**；全新部署用上表 1–8 验收。
 

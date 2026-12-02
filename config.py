@@ -88,8 +88,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com"
     llm_api_key: str = ""
     llm_model: str = "deepseek-flash"
-    # 文档 §10.2 的风险：思考模式 + 工具调用需要回传 reasoning_content。
-    # v1 先关闭思考作为确定性取舍；真 key 验证后再打开（记录在契约 §14）。
+    # 思考模式：关闭时请求带 thinking.type=disabled；开启时由 base.py 捕获
+    # reasoning_content 并写入 AIMessage/turns/worker 日志，前端可查看。
     llm_thinking_disabled: bool = True
     # 思考档位（OpenAI 兼容的 `reasoning_effort`）；留空 = 请求体不带该字段。
     # 这是"思考开着但压低档位"的唯一开关，与 llm_thinking_disabled 互斥：

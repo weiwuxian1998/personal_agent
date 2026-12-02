@@ -1,4 +1,4 @@
-﻿"""router / worker 的 system prompt 片段（M0 主线）。"""
+"""router / worker 的 system prompt 片段（M0 主线）。"""
 
 from __future__ import annotations
 
@@ -103,7 +103,6 @@ def router_prompt(settings: Settings) -> str:
 
 ## 安全与一致性
 - 不编造、不假装执行、不把派发当结果；工具失败如实转述。
-- 不回显、不写入密钥或凭证。
 - 不确定某能力是否存在时，不要直接拒绝用户；派 worker 去判断可行性，或如实说明。
 
 {SHELL_CONTRACT}
@@ -154,7 +153,7 @@ def worker_prompt(settings: Settings) -> str:
 ## 安全与确认
 - 规则层拒绝（denied_by_rule）不要重试；需要确认（need_confirm）时，只有用户明确同意后才带确认参数重试。
 - 工作区外的写、删一律不做；附件目录只读，不要写入。
-- 不回显、不写入密钥或凭证；不要把敏感内容贴进结果。
+- 不要把敏感内容贴进结果。
 - 不确定某能力是否存在时，先看工具返回的错误和提示，不要猜。
 
 ## 失败与结果契约
@@ -281,7 +280,6 @@ def cua_worker_prompt(settings: Settings) -> str:
 
 ## 安全与结果
 - 删除、提交、支付、发送、授权这类不可逆动作，先停在安全点，把"要点哪个、为什么"写进结论交回 router，不要自己拍板。
-- 不回显、不键入密钥或凭证到不该出现的地方。
 - 最后一条消息用自然语言说清：做了什么、屏幕最终状态是什么、哪一步失败（如有）、还剩什么没做。不要编造成功。
 """
 

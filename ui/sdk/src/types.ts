@@ -117,6 +117,9 @@ export interface MessageView {
   content: string;
   truncated?: boolean;
   content_chars?: number;
+  reasoning?: string;
+  reasoning_truncated?: boolean;
+  reasoning_chars?: number;
   tool_calls?: ToolCallView[];
   tool_call_id?: string;
   name?: string;
@@ -159,6 +162,7 @@ export interface TurnRecord {
   event_ids: string[];
   digest: string;
   reply: string;
+  reasoning?: string;
   tool_calls: TurnToolCall[];
   products?: string[];
   ok: boolean;
@@ -198,8 +202,27 @@ export interface SendMessageResponse {
   web_message_id?: string;
   chat_id?: string;
   text?: string;
+  attachments?: string[];
   echo?: SendMessageEcho;
   event?: EventEnvelope;
+}
+
+export interface UploadResponse {
+  ok: boolean;
+  path?: string;
+  name?: string;
+  size?: number;
+  error?: string;
+  message?: string;
+}
+
+export interface LocalFileResponse {
+  ok: boolean;
+  path?: string;
+  name?: string;
+  size?: number;
+  error?: string;
+  message?: string;
 }
 
 // ---------------------------------------------------------------- WS 帧

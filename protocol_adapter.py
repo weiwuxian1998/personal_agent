@@ -44,15 +44,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import binascii
 import contextlib
 import json
 import logging
+import re
+import secrets
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -234,6 +239,13 @@ def _ui_message_view(message: Any, *, max_chars: int = VIEW_MAX_CHARS) -> dict:
         view["content_chars"] = len(text)
     else:
         view["content"] = text
+    kwargs = getattr(message, "additional_kwargs", None) or {}
+    reasoning = str(kwargs.get("reasoning_content") or kwargs.get("reasoning") or "").strip()
+    if reasoning:
+        view["reasoning"] = reasoning[:max_chars]
+        if max_chars > 0 and len(reasoning) > max_chars:
+            view["reasoning_truncated"] = True
+            view["reasoning_chars"] = len(reasoning)
     return view
 
 
@@ -609,7 +621,32 @@ def create_app() -> FastAPI:
         尝试引用一条不存在的飞书消息；回复由 gateway 按 chat_id 直接发出。
         """
         text = str(payload.get("text") or "").strip()
-        if not text:
+        raw_attachments = payload.get("attachments") or []
+        if not isinstance(raw_attachments, list):
+            raw_attachments = []
+        attachments: list[str] = []
+        for raw_path in raw_attachments[:10]:
+            raw = Path(str(raw_path)).expanduser()
+            if not raw.is_absolute():
+                return JSONResponse(
+                    {"ok": False, "error": "attachment_not_absolute", "message": f"附件路径必须是绝对路径: {raw}"},
+                    status_code=400,
+                )
+            try:
+                target = raw.resolve(strict=True)
+            except (OSError, RuntimeError):
+                return JSONResponse(
+                    {"ok": False, "error": "attachment_not_found", "message": f"附件不存在: {raw}"},
+                    status_code=400,
+                )
+            if not _under_allowed_root(target) or not target.is_file():
+                return JSONResponse(
+                    {"ok": False, "error": "attachment_invalid", "message": f"附件路径不允许: {target}"},
+                    status_code=400,
+                )
+            if str(target) not in attachments:
+                attachments.append(str(target))
+        if not text and not attachments:
             return JSONResponse(
                 {"ok": False, "error": "empty_text", "message": "消息不能为空"},
                 status_code=400,
@@ -619,6 +656,8 @@ def create_app() -> FastAPI:
                 {"ok": False, "error": "text_too_long", "message": "单条网页消息最多 8000 字"},
                 status_code=400,
             )
+        if not text:
+            text = "请查看附件。"
 
         chat_id = str(payload.get("chat_id") or "").strip()
         if not chat_id:
@@ -649,7 +688,12 @@ def create_app() -> FastAPI:
             )
 
         # 先镜像到飞书，保证手机端先看到用户这条消息，再看到助理回复。
-        echo = await asyncio.to_thread(_send_feishu_echo, chat_id, text)
+        # 附件只镜像文件名，不上传内容；完整路径留给 router/worker 读取。
+        echo_text = text
+        if attachments:
+            names = ", ".join(Path(item).name for item in attachments)
+            echo_text = (text + "\n\n" if text else "") + f"[附件] {names}"
+        echo = await asyncio.to_thread(_send_feishu_echo, chat_id, echo_text)
 
         now_ms = int(time.time() * 1000)
         web_message_id = ulid()
@@ -666,6 +710,7 @@ def create_app() -> FastAPI:
                 "sender_id": "web-ui",
                 "thread_id": None,
                 "text": wrap_user_query(text, create_time_ms=now_ms),
+                "attachments": attachments,
                 "create_time": now_ms,
             },
             trace_id=ulid(),
@@ -704,6 +749,7 @@ def create_app() -> FastAPI:
             "web_message_id": web_message_id,
             "chat_id": chat_id,
             "text": text,
+            "attachments": attachments,
             "echo": echo,
             "event": event.to_dict(),
         }
@@ -794,12 +840,101 @@ def create_app() -> FastAPI:
 
     # ------------------------------------------------------------------ WebSocket
     # ------------------------------------------------------------------ 文件预览 / 下载
+    def _file_roots() -> list[Path]:
+        return [
+            Path(settings.workspace_root).resolve(),
+            Path(settings.inbox_dir).resolve(),
+            Path(settings.tool_outputs_dir).resolve(),
+            Path(settings.workers_dir).resolve(),
+            Path(settings.tool_root_path).resolve(),
+        ]
+
+    def _under_allowed_root(target: Path, roots: list[Path] | None = None) -> bool:
+        return any(target == root or target.is_relative_to(root) for root in (roots or _file_roots()))
+
+    @app.post("/api/upload")
+    async def api_upload(payload: dict = Body(...)) -> dict:
+        """网页上传：保存到 workspace/upload_files/<日期>/<短id>-<文件名>。"""
+        name = str(payload.get("name") or "file").strip()
+        data = str(payload.get("data") or "").strip()
+        if not data:
+            return JSONResponse({"ok": False, "error": "empty_file", "message": "文件内容为空"}, status_code=400)
+        if data.startswith("data:"):
+            _, _, data = data.partition(",")
+        if len(data) > 36_000_000:
+            return JSONResponse(
+                {"ok": False, "error": "file_too_large", "message": "文件超过 25 MB"},
+                status_code=413,
+            )
+        try:
+            raw = base64.b64decode(data, validate=False)
+        except (binascii.Error, ValueError):
+            return JSONResponse(
+                {"ok": False, "error": "invalid_base64", "message": "文件数据不是合法 base64"},
+                status_code=400,
+            )
+        if not raw:
+            return JSONResponse({"ok": False, "error": "empty_file", "message": "文件内容为空"}, status_code=400)
+        if len(raw) > 25 * 1024 * 1024:
+            return JSONResponse(
+                {"ok": False, "error": "file_too_large", "message": "文件超过 25 MB"},
+                status_code=413,
+            )
+
+        original = Path(name).name
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", original).strip() or "file"
+        stem = Path(safe).stem[:80] or "file"
+        suffix = Path(safe).suffix[:24]
+        target_dir = Path(settings.workspace_root) / "upload_files" / datetime.now().strftime("%Y-%m-%d")
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            target = target_dir / f"{secrets.token_hex(4)}-{stem}{suffix}"
+            target.write_bytes(raw)
+        except OSError as exc:
+            return JSONResponse(
+                {"ok": False, "error": "save_failed", "message": str(exc)},
+                status_code=500,
+            )
+        return {
+            "ok": True,
+            "path": str(target.resolve()),
+            "name": original,
+            "size": len(raw),
+        }
+
+    @app.get("/api/local-file")
+    async def api_local_file(path: str = Query(...)) -> dict:
+        """校验一个本地项目文件路径，不复制；返回名称/绝对路径供消息附件引用。"""
+        raw = Path(str(path)).expanduser()
+        if not raw.is_absolute():
+            return JSONResponse(
+                {"ok": False, "error": "path_not_absolute", "message": "请填写绝对路径"},
+                status_code=400,
+            )
+        try:
+            target = raw.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return JSONResponse({"ok": False, "error": "not_found", "path": str(raw)}, status_code=404)
+        if not _under_allowed_root(target):
+            return JSONResponse(
+                {"ok": False, "error": "path_outside_roots", "path": str(target)},
+                status_code=403,
+            )
+        if not target.is_file():
+            return JSONResponse({"ok": False, "error": "not_a_file", "path": str(target)}, status_code=404)
+        return {
+            "ok": True,
+            "path": str(target),
+            "name": target.name,
+            "size": target.stat().st_size,
+        }
+
     @app.get("/api/files")
     async def api_file(path: str = Query(...), download: bool = False):
-        """只读文件访问：仅允许 workspace / inbox / tool_outputs / workers 内的文件。
+        """只读文件访问：允许 workspace / inbox / tool_outputs / workers / tool_root 内的文件。
 
         路径先 resolve 再判断前缀，符号链接逃逸也会被拒绝。返回原始文件（inline），
-        浏览器可直接预览图片/PDF；文本类由前端 fetch 后渲染。
+        浏览器可直接预览图片/PDF；文本类由前端 fetch 后渲染，HTML 由 sandbox iframe 加载。
         """
         raw = Path(str(path)).expanduser()
         if not raw.is_absolute():
@@ -808,13 +943,7 @@ def create_app() -> FastAPI:
             target = raw.resolve(strict=True)
         except (OSError, RuntimeError):
             return JSONResponse({"ok": False, "error": "not_found", "path": str(raw)}, status_code=404)
-        roots = [
-            Path(settings.workspace_root).resolve(),
-            Path(settings.inbox_dir).resolve(),
-            Path(settings.tool_outputs_dir).resolve(),
-            Path(settings.workers_dir).resolve(),
-        ]
-        if not any(target == root or target.is_relative_to(root) for root in roots):
+        if not _under_allowed_root(target):
             return JSONResponse(
                 {"ok": False, "error": "path_outside_roots", "path": str(target)},
                 status_code=403,

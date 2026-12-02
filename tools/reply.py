@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from itertools import count
+from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import tool
@@ -62,8 +63,12 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
                 传其它内容会返回 `invalid_reply_to` 错误，需要改成 message_id 或留空。
             quote: 保留参数；v1 不额外引用原文（引用行为由 `reply_to` 决定）。
             idempotency_key: 可选；同一轮重复调用时用它去重。
-            products: 可选，要发给用户的文件/链接列表（**绝对路径**或 http(s) URL）。
-                本地图片走飞书图片消息，其它文件走文件消息，URL 作为文本链接发出；
+            products: 可选，要发给用户的文件/链接列表。
+                **本地文件必须传绝对路径**，例如 `D:\\project\\tests\\test_runtime_supervisor.sh`；
+                不要传 `tests/test_runtime_supervisor.sh` 这类相对路径，也不要假设
+                gateway 会自动拼到 workspace。调用前先用 Read/Glob 确认文件真实存在。
+                绝对路径或 http(s) URL 才接受；相对路径会直接返回 `product_path_not_absolute`，
+                不会发出去。本地图片走飞书图片消息，其它文件走文件消息，URL 作为文本链接发出；
                 多个按顺序发送。文件不存在 / 超过平台上限（图片 10 MiB、其它 25 MiB）/
                 类型不支持时，会降级为把路径当文本发出去并说明原因。
         """
@@ -71,6 +76,36 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
         files = [str(item).strip() for item in (products or []) if str(item).strip()]
         if not body and not files:
             return {"ok": False, "error_class": "empty_text", "message": "回复正文与附件都为空"}
+
+        # products 是文件卡片的唯一来源。模型经常把 tests/xxx.sh 这种相对路径
+        # 当成绝对路径，gateway 收到后无法定位，控制台预览就会拼出错误路径。
+        # 在工具层先挡掉，并明确要求用 Read/Glob 得到完整路径。
+        for item in files:
+            if item.lower().startswith(("http://", "https://")):
+                continue
+            path = Path(item).expanduser()
+            if not path.is_absolute():
+                return {
+                    "ok": False,
+                    "error_class": "product_path_not_absolute",
+                    "product": item,
+                    "message": (
+                        f"products 里的本地文件必须是绝对路径，你传入的是「{item}」。"
+                        "不要把项目相对路径直接交给 ReplyUser；"
+                        "先用 Read/Glob 确认文件，再传完整路径，"
+                        "例如 D:\\trae_repo\\aiqa_langgraph_v2\\tests\\test_runtime_supervisor.sh。"
+                    ),
+                }
+            if not path.exists():
+                return {
+                    "ok": False,
+                    "error_class": "product_not_found",
+                    "product": item,
+                    "message": (
+                        f"products 里的文件不存在：{path}。"
+                        "请先确认路径；也可以先把路径作为正文说明，不要把它当附件发出去。"
+                    ),
+                }
 
         # `reply_to` 是 message_id 而不是正文：模型偶尔会把整段回答塞进来，这里给出
         # 可自我纠正的提示，避免冒泡成 "Error invoking tool ... {kwargs}" 的原始异常。

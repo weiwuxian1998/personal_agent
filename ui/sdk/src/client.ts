@@ -8,7 +8,7 @@ import type {
   ClientFrame, ContextPage, EventsResponse, ListResponse,
   LogResponse, PageOpts, ScheduleItem, ServerFrame, SessionsPage,
   SessionDetail, StatusSnapshot, StreamEvent, TurnRecord, InboxRecord, WatchItem,
-  SendMessageResponse,
+  SendMessageResponse, UploadResponse, LocalFileResponse,
 } from "./types.js";
 
 export interface ClientOptions {
@@ -112,11 +112,26 @@ export class AssistantClient {
   }
 
   /** 网页发送：后端会镜像到飞书会话，并写入 router stream。 */
-  sendMessage(text: string, chatId?: string): Promise<SendMessageResponse> {
+  sendMessage(text: string, chatId?: string, attachments: string[] = []): Promise<SendMessageResponse> {
     return this.request<SendMessageResponse>("/api/messages", {
       method: "POST",
-      body: JSON.stringify({ text, ...(chatId ? { chat_id: chatId } : {}) }),
+      body: JSON.stringify({
+        text,
+        ...(chatId ? { chat_id: chatId } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      }),
     });
+  }
+
+  uploadFile(name: string, data: string): Promise<UploadResponse> {
+    return this.request<UploadResponse>("/api/upload", {
+      method: "POST",
+      body: JSON.stringify({ name, data }),
+    });
+  }
+
+  localFile(path: string): Promise<LocalFileResponse> {
+    return this.get("/api/local-file", { path });
   }
 
   sessions(opts: { status?: string; limit?: number; offset?: number } = {}): Promise<SessionsPage> {

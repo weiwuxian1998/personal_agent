@@ -62,6 +62,12 @@ function Turns() {
             <span className="dim small mono">{t.chat_id ? t.chat_id.slice(0, 12) + "…" : ""}</span>
           </div>
           <div className="turn-reply">{t.reply || <span className="dim">（本轮未回复用户）</span>}</div>
+          {t.reasoning && (
+            <details className="turn-reasoning">
+              <summary>思考过程（{t.reasoning.length.toLocaleString()} 字符）</summary>
+              <pre>{t.reasoning}</pre>
+            </details>
+          )}
           <details>
             <summary>唤醒摘要 digest（{t.digest.length.toLocaleString()} 字符）</summary>
             <pre>{t.digest}</pre>

@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type {
+  ClipboardEvent as ReactClipboardEvent,
+  DragEvent as ReactDragEvent,
+  MouseEvent as ReactMouseEvent,
+} from "react";
+import DOMPurify from "dompurify";
+import { marked } from "marked";
 import type { StatusSnapshot, StreamEvent } from "@personal-assistant/client";
 import { client, extractFileRefs, fileName, fileKind, fileUrl, fmtTime, userText } from "./lib.js";
 import FilePreview from "./FilePreview.js";
@@ -7,7 +13,46 @@ import FilePreview from "./FilePreview.js";
 interface ChatMsg { key: string; role: "user" | "assistant"; text: string; ts: string; via: string; files: string[] }
 
 interface ChatComment { id: string; quote: string; text: string; ts: number }
+interface ChatAttachment { id: string; name: string; path: string; source: "upload" | "local"; size?: number }
+
 const COMMENT_STORAGE_KEY = "personal-agent-comments-v1";
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+function MarkdownBody({ text }: { text: string }) {
+  const html = useMemo(() => {
+    try {
+      return DOMPurify.sanitize(
+        marked.parse(text, { gfm: true, breaks: true, async: false }) as string,
+      );
+    } catch {
+      return DOMPurify.sanitize(text);
+    }
+  }, [text]);
+  return <div className="md-body" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 只把“整段粘贴就是一个本地绝对路径”识别为附件，避免误伤普通文本。 */
+function localPathFromPaste(text: string): string | null {
+  const raw = text.trim();
+  if (!raw || raw.includes("\n") || raw.includes("\r")) return null;
+  let value = raw.startsWith("@") ? raw.slice(1).trim() : raw;
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1);
+  }
+  return /^[A-Za-z]:[\\/]/.test(value) ? value : null;
+}
 
 function loadComments(): Record<string, ChatComment[]> {
   try {
@@ -62,7 +107,12 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [sendInfo, setSendInfo] = useState("");
-  const [preview, setPreview] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [attachError, setAttachError] = useState("");
+  const [previews, setPreviews] = useState<string[]>([]);
+  const [activePreview, setActivePreview] = useState<string | null>(null);
+  const preview = activePreview;
   const [previewRatio, setPreviewRatio] = useState(0.5);
   const [comments, setComments] = useState<Record<string, ChatComment[]>>(loadComments);
   const [selection, setSelection] = useState<{ x: number; y: number; left: number; top: number; bottom: number; key: string; quote: string } | null>(null);
@@ -70,6 +120,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
   const [commentText, setCommentText] = useState("");
   const [commentSending, setCommentSending] = useState(false);
   const chatBodyRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const chatId = status?.router.state.last_chat_id ?? "";
   const gatewayOffline = status?.gateway.alive === false;
 
@@ -80,6 +131,13 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
       // localStorage 不可用时只保留当前会话内评论
     }
   }, [comments]);
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 42), 240)}px`;
+  }, [draft]);
 
   function handleSelection() {
     const sel = window.getSelection();
@@ -175,13 +233,91 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     if (/^https?:\/\//i.test(path)) {
       window.open(path, "_blank", "noopener,noreferrer");
     } else {
-      setPreview(path);
+      setPreviews((prev) => (prev.includes(path) ? prev : [...prev, path]));
+      setActivePreview(path);
     }
+  }
+
+  function closePreview(path: string) {
+    setPreviews((prev) => {
+      const next = prev.filter((item) => item !== path);
+      setActivePreview((current) => (current === path ? next[next.length - 1] ?? null : current));
+      return next;
+    });
+  }
+
+  async function uploadFiles(files: FileList | File[] | null) {
+    if (!files?.length || uploading) return;
+    setUploading(true);
+    setAttachError("");
+    try {
+      for (const file of Array.from(files).slice(0, 10)) {
+        if (file.size > MAX_UPLOAD_BYTES) {
+          throw new Error(`${file.name} 超过 25 MB`);
+        }
+        const data = await fileToDataUrl(file);
+        const res = await client.uploadFile(file.name, data);
+        if (!res.ok || !res.path) throw new Error(res.message || res.error || `上传 ${file.name} 失败`);
+        const item: ChatAttachment = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: res.name || file.name,
+          path: res.path,
+          source: "upload",
+          size: res.size ?? file.size,
+        };
+        setAttachments((prev) => [...prev, item].slice(0, 10));
+      }
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function attachLocalPath(path: string): Promise<boolean> {
+    setAttachError("");
+    try {
+      const res = await client.localFile(path);
+      if (!res.ok || !res.path) throw new Error(res.message || res.error || "本地文件不存在");
+      const item: ChatAttachment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: res.name || fileName(res.path),
+        path: res.path,
+        source: "local",
+        size: res.size,
+      };
+      setAttachments((prev) => [...prev, item].slice(0, 10));
+      return true;
+    } catch (err) {
+      setAttachError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }
+
+  function handlePaste(e: ReactClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    const pastedText = e.clipboardData?.getData("text/plain") || "";
+    const localPath = localPathFromPaste(pastedText);
+    if (localPath) {
+      e.preventDefault();
+      void attachLocalPath(localPath);
+      return;
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void uploadFiles(files);
+    }
+  }
+
+  function handleDrop(e: ReactDragEvent<HTMLTextAreaElement>) {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    void uploadFiles(e.dataTransfer.files);
   }
 
   async function send() {
     const text = draft.trim();
-    if (!text || sending) return;
+    if ((!text && attachments.length === 0) || sending || uploading) return;
     if (gatewayOffline) {
       setSendError("gateway 离线，先启动 gateway 再发送");
       return;
@@ -189,8 +325,9 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     setSending(true);
     setSendError("");
     setSendInfo("");
+    const finalText = text || "请查看附件。";
     try {
-      const res = await client.sendMessage(text);
+      const res = await client.sendMessage(finalText, undefined, attachments.map((item) => item.path));
       if (!res.ok) {
         setSendError(res.message || res.error || "发送失败");
         return;
@@ -202,10 +339,12 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
         ]);
       }
       setDraft("");
+      setAttachments([]);
+      setAttachError("");
       if (res.echo && !res.echo.ok) {
         setSendError(`消息已进入处理队列，但手机飞书同步失败：${res.echo.error ?? "未知错误"}`);
       } else {
-        setSendInfo("已发送；手机飞书会收到【网页】镜像");
+        setSendInfo(`已发送${attachments.length ? `（${attachments.length} 个附件）` : ""}；手机飞书会收到【网页】镜像`);
       }
     } catch (err) {
       setSendError(err instanceof Error ? err.message : String(err));
@@ -269,7 +408,9 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                   <div className="meta">
                     {m.role === "user" ? "用户" : "助理"} · {m.via} · {fmtTime(m.ts)}
                   </div>
-                  <div className="bubble">{m.text}</div>
+                  <div className={`bubble ${m.role === "assistant" ? "markdown" : ""}`}>
+                    {m.role === "assistant" ? <MarkdownBody text={m.text} /> : m.text}
+                  </div>
                   {m.files.length > 0 && (
                     <div className="file-list">
                       {m.files.map((f) =>
@@ -299,6 +440,24 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                 </div>
               ))}
             </div>
+            {attachments.length > 0 && (
+              <div className="composer-attachments">
+                {attachments.map((item) => (
+                  <span className={`attach-chip ${item.source}`} key={item.id} title={item.path}>
+                    <span className="attach-source">{item.source === "upload" ? "上传" : "本地"}</span>
+                    <span className="attach-name">{item.name}</span>
+                    <button
+                      type="button"
+                      className="attach-remove"
+                      title="移除附件"
+                      onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <form
               className="composer"
               onSubmit={(e) => {
@@ -307,10 +466,16 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               }}
             >
               <textarea
+                ref={composerRef}
                 value={draft}
-                rows={2}
-                placeholder={gatewayOffline ? "gateway 离线，先启动 gateway…" : "输入消息，发送到飞书会话…"}
+                rows={1}
+                placeholder={gatewayOffline
+                  ? "gateway 离线，先启动 gateway…"
+                  : "输入消息；可直接粘贴文件或 @D:\\项目\\文件.md 路径；Enter 发送，Shift+Enter 换行…"}
                 onChange={(e) => setDraft(e.target.value)}
+                onPaste={handlePaste}
+                onDrop={handleDrop}
+                onDragOver={(e) => e.preventDefault()}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -322,22 +487,28 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               <button
                 type="submit"
                 className="btn primary"
-                disabled={sending || !draft.trim() || gatewayOffline}
+                disabled={sending || uploading || (!draft.trim() && attachments.length === 0) || gatewayOffline}
               >
                 {sending ? "发送中…" : "发送"}
               </button>
             </form>
+            {attachError && <div className="composer-error">{attachError}</div>}
             {sendError && <div className="composer-error">{sendError}</div>}
             {!sendError && sendInfo && <div className="composer-info">{sendInfo}</div>}
             <div className="composer-hint">
-              发送后会同步到飞书；手机端显示为【网页】消息，助理回复也会推送。
+              {uploading ? "正在上传附件…" : "直接粘贴资源管理器里的文件，或粘贴 @D:\\...\\file.md 路径；发送后同步到飞书。"}
             </div>
           </div>
         </div>
         {preview && (
           <>
             <div className="split-handle" role="separator" aria-orientation="vertical" onMouseDown={startResize} title="左右拖动调整宽度" />
-            <FilePreview path={preview} onClose={() => setPreview(null)} />
+            <FilePreview
+              paths={previews}
+              active={preview}
+              onSelect={setActivePreview}
+              onClose={closePreview}
+            />
           </>
         )}
       </div>

@@ -84,8 +84,20 @@ export function eventSummary(e: StreamEvent): string {
 
 // ---------------------------------------------------------------- 文件引用 / 预览
 const PREVIEW_TEXT_EXT = new Set([
-  "md", "markdown", "txt", "json", "jsonl", "log", "py", "ts", "tsx", "js", "jsx",
-  "css", "html", "yml", "yaml", "csv", "tsv", "sql", "ini", "toml", "sh", "ps1",
+  "md", "markdown", "txt", "json", "jsonl", "json5", "log", "py", "pyw", "pyi",
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "java", "kt", "kts", "go", "rs", "rb",
+  "php", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "swift", "m", "mm", "scala",
+  "css", "scss", "sass", "less", "html", "htm", "xml", "vue", "svelte", "astro",
+  "yml", "yaml", "csv", "tsv", "sql", "ini", "toml", "conf", "cfg", "properties",
+  "sh", "bash", "zsh", "ps1", "psm1", "bat", "cmd", "lua", "r", "pl", "dart",
+  "ex", "exs", "erl", "proto", "graphql", "gql", "tf", "tfvars", "tex", "gradle",
+]);
+
+const PREVIEW_TEXT_FILENAMES = new Set([
+  "makefile", "dockerfile", "jenkinsfile", "vagrantfile", "gemfile",
+  "readme", "license", "procfile", "requirements.txt", "go.mod", "go.sum",
+  "package.json", "tsconfig.json", "pyproject.toml", "poetry.lock",
+  "cargo.toml", "cargo.lock", ".env", ".gitignore", ".dockerignore", ".editorconfig",
 ]);
 
 const PREVIEW_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"]);
@@ -111,11 +123,12 @@ export function fileUrl(path: string, download = false): string {
 
 export function fileKind(path: string): "image" | "pdf" | "video" | "audio" | "text" | "other" {
   const ext = fileExt(path);
+  const lowerName = (path.split(/[\\/]/).pop() ?? "").toLowerCase();
   if (PREVIEW_IMAGE_EXT.has(ext)) return "image";
   if (ext === "pdf") return "pdf";
   if (PREVIEW_VIDEO_EXT.has(ext)) return "video";
   if (PREVIEW_AUDIO_EXT.has(ext)) return "audio";
-  if (PREVIEW_TEXT_EXT.has(ext)) return "text";
+  if (PREVIEW_TEXT_EXT.has(ext) || PREVIEW_TEXT_FILENAMES.has(lowerName)) return "text";
   return "other";
 }
 

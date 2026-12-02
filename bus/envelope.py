@@ -146,6 +146,8 @@ def render_digest(batch: Iterable[Event], *, now: str | None = None) -> str:
     for e in users:
         p = e.payload
         lines.append(f"- 用户({_hhmmss(e.ts)})：{_clip(p.get('text', ''), _MAX_USER_TEXT_IN_DIGEST)}")
+        for attachment in p.get("attachments") or []:
+            lines.append(f"  - 附件：{attachment}")
     for e in workers:
         task_id = str(e.payload.get("task_id", ""))[-8:]
         if e.type == "worker_result":

@@ -220,6 +220,8 @@ def _wake_entries(events: list[Event]) -> list[dict[str, Any]]:
         if event.type == "user_message":
             entry["message_id"] = str(payload.get("message_id") or "")
             entry["text"] = str(payload.get("text") or "")
+            if payload.get("attachments"):
+                entry["attachments"] = list(payload["attachments"])
         elif event.type in ("worker_result", "worker_message", "worker_notice"):
             entry["task_id"] = str(payload.get("task_id") or "")
             entry["text"] = str(payload.get("text") or payload.get("detail") or "")
@@ -395,6 +397,19 @@ def _turn_usage(messages: list[Any]) -> dict[str, int]:
             (data.get("output_token_details") or {}).get("reasoning") or 0
         )
     return usage
+
+
+def _turn_reasoning(messages: list[Any]) -> str:
+    """汇总本轮模型产出里的思考文本，写入 turns.jsonl 供控制台查看。"""
+    parts: list[str] = []
+    for message in messages:
+        if getattr(message, "type", "") != "ai":
+            continue
+        kwargs = getattr(message, "additional_kwargs", None) or {}
+        reasoning = str(kwargs.get("reasoning_content") or kwargs.get("reasoning") or "").strip()
+        if reasoning:
+            parts.append(reasoning)
+    return "\n\n".join(parts)[:8000]
 
 
 def _turn_context(pending: dict[str, Any] | None) -> dict[str, Any]:
@@ -619,6 +634,7 @@ def _process_batch(
             "replies": replies,
             "tool_calls": _turn_tool_calls(messages, tool_ms),
             "products": _reply_products(messages),
+            "reasoning": _turn_reasoning(messages),
             "usage": _turn_usage(messages),
             "context": _turn_context(pending),
             "ok": True,

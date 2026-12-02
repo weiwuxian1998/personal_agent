@@ -173,6 +173,7 @@ notepad .env
 | `POSTGRES_DSN` | 必填 | 必填 | `postgresql://postgres:密码@127.0.0.1:5432/assistant` |
 | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 不需要 | 必填 | 飞书开放平台 → 应用凭证 |
 | `LLM_API_KEY` | 不需要 | 必填 | DeepSeek Key；`LLM_BASE_URL` / `LLM_MODEL` 默认即可 |
+| `LLM_THINKING_DISABLED` | 可选 | 可选 | `true` 关闭思考；`false` 开启，reasoning_content 会显示在 Router/Worker 消息和日志 |
 | `LLM_SUPPORTS_VISION` | 可选 | 可选 | 文本模型保持 `false`；换视觉模型时改 `true` |
 | `DEEPSEEK_SEARCH_API_KEY` | 不需要 | 可选 | WebSearch/WebFetch 专用，和 LLM Key 物理隔离；不填则返回 `not_configured` |
 | `DATA_DIR` | 可选 | 可选 | 运行数据根目录，默认 `%USERPROFILE%\.assistant` |
@@ -297,7 +298,7 @@ curl.exe -s http://127.0.0.1:8765/api/status
 - 全新部署各页为空态，属正常。
 - 若 `/` 只返回 JSON 占位说明，说明 `ui/web/dist` 没构建，回到 3.5。
 
-**网页发送与手机同步**：总览页对话框底部有输入框。发送后：
+**网页发送与手机同步**：总览页对话框底部有输入框，输入框会随内容自动增高。发送后：
 
 1. 后端调用飞书 API，把 `【网页】+ 原话` 作为机器人消息发到当前会话 —— 手机端立刻可见；
 2. 同时把同一条内容以 `user_message` 写入 router stream，router 正常决策；
@@ -305,7 +306,9 @@ curl.exe -s http://127.0.0.1:8765/api/status
 
 网页消息没有飞书 `om_` message_id，因此回复不引用原始消息，而是直接发到同一 chat_id。
 
-助理回复中提到的本地文件、`products` 和飞书附件会渲染成文件卡片；点击后在弹层里预览图片、PDF、音视频或文本。Markdown 会渲染成排版后的正文，HTML 会在 sandbox iframe 中渲染（两者都经 DOMPurify 清洗）。文件由 `GET /api/files` 提供，仅允许 `workspace_root`、`data_dir/inbox`、`data_dir/tool_outputs`、`data_dir/workers` 内路径，越界返回 403。
+**附件**：输入区没有附件按钮，直接粘贴即可。从资源管理器复制文件后粘贴，文件保存到 `WORKSPACE_ROOT/upload_files/<上海日期>/<短id>-<文件名>`；直接粘贴 `@D:\项目\文件.md` 或绝对路径时，先校验本地是否存在，存在则只引用路径、不复制文件，不存在则报错。两种附件都会作为文件卡片显示，agent 通过路径直接读取。
+
+**文件预览**：点击文件卡片后，对话区右侧打开 IDE 风格分栏，可拖动中间分隔条调整宽度。图片/PDF/音视频直接预览，文本/代码显示行号并支持换行切换，Markdown 支持“预览/源码”，HTML 在 sandbox iframe 中加载原始文件（保留样式，不执行脚本）。文件由 `GET /api/files` 提供，允许 `workspace_root`、`data_dir/inbox`、`data_dir/tool_outputs`、`data_dir/workers` 和 `TOOL_ROOT` 内路径，越界返回 403。
 
 ### 3.8 配置并启动飞书机器人（模式 B）
 
@@ -387,7 +390,7 @@ Test-Path 'D:\chrome-win64\chrome.exe'
 | 10 | 长连接日志 | `Select-String logs\gateway-live.log -Pattern 'connected to wss'` | 有匹配行 |
 | 11 | 端到端（飞书） | 飞书给机器人发一条消息 | 收到回复；`/api/status` 中 outbox 无持续积压 |
 | 12 | 端到端（网页） | 在控制台总览页发送一条消息 | 网页显示用户消息；手机飞书收到 `【网页】` 镜像；随后收到助理回复 |
-| 13 | 文件预览 | 在控制台对话里点击文件卡片 | 文本/图片/PDF 弹层预览正常；`GET /api/files` 越界路径返回 403 |
+| 13 | 文件预览 | 在控制台对话里点击文件卡片 | 文本/图片/PDF/HTML 右侧分栏预览正常；`GET /api/files` 越界路径返回 403 |
 
 > `scripts/check_adapter.py` 是**开发验收脚本**，断言要求已有历史会话数据（`sessions.total > 0`），**不适合空库的全新部署**。全新部署用 4.1 的 1–8 项。
 

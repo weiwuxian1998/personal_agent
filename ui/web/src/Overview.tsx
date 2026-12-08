@@ -12,11 +12,20 @@ import FilePreview from "./FilePreview.js";
 
 interface ChatMsg { key: string; role: "user" | "assistant"; text: string; ts: string; via: string; files: string[] }
 
-interface ChatComment { id: string; quote: string; text: string; ts: number }
+interface QuoteComment { id: string; quote: string; text: string }
 interface ChatAttachment { id: string; name: string; path: string; source: "upload" | "local"; size?: number }
 
-const COMMENT_STORAGE_KEY = "personal-agent-comments-v1";
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+/** 把引用评论拼成发给模型的文本块（真正进入 user_message 内容，不只是前端展示）。 */
+function composeQuotes(quotes: QuoteComment[]): string {
+  return quotes
+    .map((q) => {
+      const quoted = q.quote.split("\n").map((line) => `> ${line}`).join("\n");
+      return `【引用评论】\n${quoted}\n\n评论：${q.text}`;
+    })
+    .join("\n\n");
+}
 
 function MarkdownBody({ text }: { text: string }) {
   const html = useMemo(() => {
@@ -54,16 +63,7 @@ function localPathFromPaste(text: string): string | null {
   return /^[A-Za-z]:[\\/]/.test(value) ? value : null;
 }
 
-function loadComments(): Record<string, ChatComment[]> {
-  try {
-    const raw = localStorage.getItem(COMMENT_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, ChatComment[]>;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
+
 
 function payloadFiles(p: Record<string, unknown>, text: string): string[] {
   const listed = [
@@ -114,23 +114,14 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
   const [activePreview, setActivePreview] = useState<string | null>(null);
   const preview = activePreview;
   const [previewRatio, setPreviewRatio] = useState(0.5);
-  const [comments, setComments] = useState<Record<string, ChatComment[]>>(loadComments);
-  const [selection, setSelection] = useState<{ x: number; y: number; left: number; top: number; bottom: number; key: string; quote: string } | null>(null);
-  const [commentDraft, setCommentDraft] = useState<{ key: string; quote: string; left: number; top: number; bottom: number } | null>(null);
-  const [commentText, setCommentText] = useState("");
-  const [commentSending, setCommentSending] = useState(false);
+  const [quoteComments, setQuoteComments] = useState<QuoteComment[]>([]);
+  const [selComment, setSelComment] = useState<{ quote: string; left: number; top: number } | null>(null);
+  const [selText, setSelText] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const chatBodyRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const chatId = status?.router.state.last_chat_id ?? "";
   const gatewayOffline = status?.gateway.alive === false;
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(COMMENT_STORAGE_KEY, JSON.stringify(comments));
-    } catch {
-      // localStorage 不可用时只保留当前会话内评论
-    }
-  }, [comments]);
 
   useEffect(() => {
     const el = composerRef.current;
@@ -141,10 +132,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
 
   function handleSelection() {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) {
-      setSelection(null);
-      return;
-    }
+    if (!sel || sel.isCollapsed) return; // 空白点击不清空已打开的评论框
     const quote = sel.toString().trim();
     if (!quote) return;
     const anchor = sel.anchorNode;
@@ -152,22 +140,41 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
       ? (anchor as Element)
       : anchor?.parentElement;
     const bubble = element?.closest(".bubble");
-    const message = bubble?.closest("[data-msg-key]");
-    const key = message?.getAttribute("data-msg-key");
-    if (!bubble || !key) {
-      setSelection(null);
+    if (!bubble) {
+      setSelComment(null);
       return;
     }
     const rect = sel.getRangeAt(0).getBoundingClientRect();
-    setSelection({
-      x: Math.min(Math.max(rect.left + rect.width / 2, 70), window.innerWidth - 70),
-      y: Math.min(rect.bottom + 8, window.innerHeight - 48),
-      left: rect.left,
-      top: rect.top,
-      bottom: rect.bottom,
-      key,
+    const width = 340;
+    const height = 208;
+    setSelComment({
       quote: quote.slice(0, 1200),
+      left: Math.min(Math.max(rect.left, 8), window.innerWidth - width - 8),
+      top: rect.bottom + height + 16 < window.innerHeight
+        ? rect.bottom + 8
+        : Math.max(8, rect.top - height - 8),
     });
+    setSelText("");
+  }
+
+  async function copyMessage(key: string, fallback: string, msgEl: Element | null) {
+    const bubble = msgEl?.querySelector(".bubble") as HTMLElement | null;
+    const plain = (bubble?.innerText ?? fallback).replace(/\u00a0/g, " ").trim();
+    if (!plain) return;
+    try {
+      await navigator.clipboard.writeText(plain);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = plain;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    setCopiedKey(key);
+    window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
   }
 
   function startResize(e: ReactMouseEvent<HTMLDivElement>) {
@@ -191,42 +198,24 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     window.addEventListener("mouseup", onUp);
   }
 
-  function removeComment(key: string, id: string) {
-    setComments((prev) => {
-      const next = { ...prev, [key]: (prev[key] ?? []).filter((c) => c.id !== id) };
-      if (!next[key].length) delete next[key];
-      return next;
-    });
+  function addQuoteComment() {
+    if (!selComment || !selText.trim()) return;
+    setQuoteComments((prev) => [
+      ...prev,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        quote: selComment.quote,
+        text: selText.trim(),
+      },
+    ]);
+    setSelComment(null);
+    setSelText("");
+    window.getSelection()?.removeAllRanges();
+    composerRef.current?.focus();
   }
 
-  function saveComment(sendToAssistant: boolean) {
-    if (!commentDraft || !commentText.trim() || commentSending) return;
-    const item: ChatComment = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      quote: commentDraft.quote,
-      text: commentText.trim(),
-      ts: Date.now(),
-    };
-    setComments((prev) => ({ ...prev, [commentDraft.key]: [...(prev[commentDraft.key] ?? []), item] }));
-    const commentTextToSend = commentText.trim();
-    const quoteToSend = commentDraft.quote;
-    setCommentDraft(null);
-    setCommentText("");
-    if (!sendToAssistant) return;
-    if (gatewayOffline) {
-      setSendError("gateway 离线，评论已保存但未发送给助理");
-      return;
-    }
-    setCommentSending(true);
-    const quoted = quoteToSend.split("\n").map((line) => `> ${line}`).join("\n");
-    client.sendMessage(`【评论】\n${quoted}\n\n${commentTextToSend}`)
-      .then((res) => {
-        if (!res.ok) setSendError(res.message || res.error || "评论发送失败");
-        else if (res.echo && !res.echo.ok) setSendError(`评论已保存，但手机飞书同步失败：${res.echo.error ?? "未知错误"}`);
-        else setSendInfo("评论已保存并发送给助理");
-      })
-      .catch((err) => setSendError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setCommentSending(false));
+  function removeQuoteComment(id: string) {
+    setQuoteComments((prev) => prev.filter((q) => q.id !== id));
   }
 
   function openFile(path: string) {
@@ -317,7 +306,8 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
 
   async function send() {
     const text = draft.trim();
-    if ((!text && attachments.length === 0) || sending || uploading) return;
+    const hasAttachments = attachments.length > 0;
+    if ((!text && !hasAttachments && quoteComments.length === 0) || sending || uploading) return;
     if (gatewayOffline) {
       setSendError("gateway 离线，先启动 gateway 再发送");
       return;
@@ -325,7 +315,9 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     setSending(true);
     setSendError("");
     setSendInfo("");
-    const finalText = text || "请查看附件。";
+    const quoteBlock = composeQuotes(quoteComments);
+    const finalText = [quoteBlock, text].filter(Boolean).join("\n\n")
+      || (hasAttachments ? "请查看附件。" : "");
     try {
       const res = await client.sendMessage(finalText, undefined, attachments.map((item) => item.path));
       if (!res.ok) {
@@ -340,11 +332,12 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
       }
       setDraft("");
       setAttachments([]);
+      setQuoteComments([]);
       setAttachError("");
       if (res.echo && !res.echo.ok) {
         setSendError(`消息已进入处理队列，但手机飞书同步失败：${res.echo.error ?? "未知错误"}`);
       } else {
-        setSendInfo(`已发送${attachments.length ? `（${attachments.length} 个附件）` : ""}；手机飞书会收到【网页】镜像`);
+        setSendInfo(`已发送${hasAttachments ? `（${attachments.length} 个附件）` : ""}；手机飞书会收到【网页】镜像`);
       }
     } catch (err) {
       setSendError(err instanceof Error ? err.message : String(err));
@@ -400,7 +393,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               className="panel-body"
               ref={chatBodyRef}
               onMouseUp={handleSelection}
-              onScroll={() => setSelection(null)}
+              onScroll={() => setSelComment(null)}
             >
               {chat.length === 0 && <div className="empty">暂无对话记录</div>}
               {chat.map((m) => (
@@ -411,6 +404,33 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                   <div className={`bubble ${m.role === "assistant" ? "markdown" : ""}`}>
                     {m.role === "assistant" ? <MarkdownBody text={m.text} /> : m.text}
                   </div>
+                  {m.role === "assistant" && (
+                    <div className="msg-actions">
+                      <button
+                        type="button"
+                        className="msg-action-btn"
+                        title={copiedKey === m.key ? "已复制" : "复制回复正文"}
+                        onClick={(e) => void copyMessage(m.key, m.text, e.currentTarget.closest(".chat-msg"))}
+                      >
+                        {copiedKey === m.key ? (
+                          <>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path d="M20 6 9 17l-5-5" />
+                            </svg>
+                            已复制
+                          </>
+                        ) : (
+                          <>
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                              <rect x="9" y="9" width="11" height="11" rx="2" />
+                              <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+                            </svg>
+                            复制
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                   {m.files.length > 0 && (
                     <div className="file-list">
                       {m.files.map((f) =>
@@ -426,20 +446,30 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                       )}
                     </div>
                   )}
-                  {(comments[m.key] ?? []).length > 0 && (
-                    <div className="comment-list">
-                      {comments[m.key].map((c) => (
-                        <div className="comment-item" key={c.id}>
-                          <blockquote>{c.quote}</blockquote>
-                          <div className="comment-text">{c.text}</div>
-                          <button type="button" className="comment-del" onClick={() => removeComment(m.key, c.id)}>删除</button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
               ))}
             </div>
+            {quoteComments.length > 0 && (
+              <div className="composer-quotes">
+                {quoteComments.map((q) => (
+                  <div className="quote-chip" key={q.id} title={q.quote}>
+                    <div className="quote-chip-head">
+                      <span className="quote-chip-badge">引用评论</span>
+                      <button
+                        type="button"
+                        className="attach-remove"
+                        title="移除这条引用评论"
+                        onClick={() => removeQuoteComment(q.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="quote-chip-source">{q.quote}</div>
+                    <div className="quote-chip-text">{q.text}</div>
+                  </div>
+                ))}
+              </div>
+            )}
             {attachments.length > 0 && (
               <div className="composer-attachments">
                 {attachments.map((item) => (
@@ -471,7 +501,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                 rows={1}
                 placeholder={gatewayOffline
                   ? "gateway 离线，先启动 gateway…"
-                  : "输入消息；可直接粘贴文件或 @D:\\项目\\文件.md 路径；Enter 发送，Shift+Enter 换行…"}
+                  : "输入消息；选中消息文字可加引用评论；可直接粘贴文件或 @D:\\项目\\文件.md 路径…"}
                 onChange={(e) => setDraft(e.target.value)}
                 onPaste={handlePaste}
                 onDrop={handleDrop}
@@ -487,7 +517,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               <button
                 type="submit"
                 className="btn primary"
-                disabled={sending || uploading || (!draft.trim() && attachments.length === 0) || gatewayOffline}
+                disabled={sending || uploading || (!draft.trim() && attachments.length === 0 && quoteComments.length === 0) || gatewayOffline}
               >
                 {sending ? "发送中…" : "发送"}
               </button>
@@ -496,7 +526,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
             {sendError && <div className="composer-error">{sendError}</div>}
             {!sendError && sendInfo && <div className="composer-info">{sendInfo}</div>}
             <div className="composer-hint">
-              {uploading ? "正在上传附件…" : "直接粘贴资源管理器里的文件，或粘贴 @D:\\...\\file.md 路径；发送后同步到飞书。"}
+              {uploading ? "正在上传附件…" : "直接粘贴资源管理器里的文件，或粘贴 @D:\\...\\file.md 路径；选中对话文字可直接添加引用评论。"}
             </div>
           </div>
         </div>
@@ -512,73 +542,47 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
           </>
         )}
       </div>
-      {selection && (
-        <button
-          type="button"
-          className="selection-comment-btn"
-          style={{ left: selection.x, top: selection.y }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            setCommentDraft({
-              key: selection.key,
-              quote: selection.quote,
-              left: selection.left,
-              top: selection.top,
-              bottom: selection.bottom,
-            });
-            setCommentText("");
-            setSelection(null);
-            window.getSelection()?.removeAllRanges();
-          }}
-        >
-          评论选中文本
-        </button>
-      )}
-      {commentDraft && (
+      {selComment && (
         <div
-          className="comment-editor"
-          style={{
-            left: Math.max(8, Math.min(commentDraft.left, window.innerWidth - 380)),
-            top: commentDraft.bottom + 248 < window.innerHeight
-              ? commentDraft.bottom + 8
-              : Math.max(8, commentDraft.top - 248),
-          }}
+          className="quote-popover"
+          style={{ left: selComment.left, top: selComment.top }}
+          onMouseDown={(e) => e.stopPropagation()}
         >
-          <div className="comment-editor-head">评论选中文本</div>
-          <blockquote>{commentDraft.quote}</blockquote>
+          <div className="quote-popover-quote">{selComment.quote}</div>
           <textarea
             autoFocus
-            rows={3}
-            value={commentText}
-            placeholder="写下你的评论…"
-            onChange={(e) => setCommentText(e.target.value)}
+            rows={2}
+            value={selText}
+            placeholder="针对这段文字写评论…"
+            onChange={(e) => setSelText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setSelComment(null);
+                setSelText("");
+              } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                addQuoteComment();
+              }
+            }}
           />
-          <div className="comment-editor-actions">
+          <div className="quote-popover-actions">
             <button
               type="button"
               className="btn"
               onClick={() => {
-                setCommentDraft(null);
-                setCommentText("");
+                setSelComment(null);
+                setSelText("");
               }}
             >
               取消
             </button>
             <button
               type="button"
-              className="btn"
-              disabled={!commentText.trim() || commentSending}
-              onClick={() => saveComment(false)}
-            >
-              保存
-            </button>
-            <button
-              type="button"
               className="btn primary"
-              disabled={!commentText.trim() || commentSending}
-              onClick={() => saveComment(true)}
+              disabled={!selText.trim()}
+              onClick={addQuoteComment}
             >
-              {commentSending ? "发送中…" : "保存并发给助理"}
+              确定
             </button>
           </div>
         </div>

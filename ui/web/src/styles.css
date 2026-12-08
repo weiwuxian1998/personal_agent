@@ -332,47 +332,57 @@ button.btn.primary {
 button.btn.primary:hover { background: #2a2a2a; }
 button.btn.primary:disabled { background: var(--text-3); border-color: var(--text-3); opacity: .55; }
 
-/* ---------------- 选中文本评论 ---------------- */
-.selection-comment-btn {
-  position: fixed; z-index: 95; transform: translate(-50%, 0);
-  border: 0; border-radius: 999px; padding: 5px 12px;
-  background: var(--text); color: #fff; font-size: 12px; font-family: inherit;
-  cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+/* ---------------- 消息操作：复制回复 ---------------- */
+.msg-actions { display: flex; gap: 4px; margin-top: 4px; opacity: .45; transition: opacity .12s ease; }
+.chat-msg:hover .msg-actions { opacity: 1; }
+.msg-action-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 0; background: transparent; color: var(--text-3);
+  font-size: 11px; font-family: inherit; cursor: pointer;
+  padding: 3px 6px; border-radius: 6px;
 }
-.selection-comment-btn:hover { background: #2a2a2a; }
+.msg-action-btn:hover { background: var(--bg-hover); color: var(--text); }
 
-.comment-editor {
+/* ---------------- 选中文本引用评论 ---------------- */
+.quote-popover {
   position: fixed; z-index: 96;
-  width: 360px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  width: 340px; max-width: calc(100vw - 16px);
   background: var(--bg); border: 1px solid var(--border-strong); border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, .2); padding: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .2); padding: 10px;
   display: flex; flex-direction: column; gap: 8px;
 }
-.comment-editor-head { font-size: 12px; font-weight: 600; color: var(--text-2); }
-.comment-editor blockquote {
-  margin: 0; max-height: 92px; overflow: auto; padding: 7px 10px;
+.quote-popover-quote {
+  max-height: 84px; overflow: auto; padding: 6px 9px;
   border-left: 3px solid var(--blue); background: var(--blue-bg);
   color: var(--text-2); font-size: 12px; line-height: 1.55; white-space: pre-wrap;
 }
-.comment-editor textarea { width: 100%; min-height: 74px; resize: vertical; }
-.comment-editor-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.comment-editor-actions .btn:last-child { margin-left: auto; }
+.quote-popover textarea { width: 100%; min-height: 52px; resize: vertical; }
+.quote-popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.comment-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.comment-item {
-  border-left: 3px solid var(--blue); background: var(--blue-bg);
-  border-radius: 0 8px 8px 0; padding: 7px 10px; font-size: 12px;
+/* 输入框上方并列展示的引用评论卡片 */
+.composer-quotes {
+  display: flex; flex-wrap: wrap; gap: 8px; flex: none;
+  width: min(820px, calc(100% - 24px)); margin: 0 auto; padding: 8px 0 0;
 }
-.comment-item blockquote {
-  margin: 0 0 4px; color: var(--text-2); font-size: 11.5px;
-  white-space: pre-wrap; max-height: 86px; overflow: auto;
+.quote-chip {
+  width: 240px; max-width: 100%;
+  border: 1px solid var(--blue-bd); background: var(--blue-bg);
+  border-radius: 10px; padding: 7px 9px; font-size: 11px; color: var(--text-2);
 }
-.comment-text { color: var(--text); white-space: pre-wrap; line-height: 1.6; }
-.comment-del {
-  border: 0; background: transparent; color: var(--text-3); font-size: 11px;
-  cursor: pointer; padding: 0; margin-top: 4px;
+.quote-chip-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 6px; margin-bottom: 4px;
 }
-.comment-del:hover { color: var(--red); }
+.quote-chip-badge { font-size: 10px; font-weight: 600; color: var(--blue); }
+.quote-chip-source {
+  border-left: 2px solid var(--border-strong); padding-left: 6px;
+  color: var(--text-3); white-space: pre-wrap;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.quote-chip-text {
+  margin-top: 4px; color: var(--text); white-space: pre-wrap; line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 
 /* ---------------- 文件卡片 / 预览 ---------------- */
 .file-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

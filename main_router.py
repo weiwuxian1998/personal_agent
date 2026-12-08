@@ -443,13 +443,67 @@ def _current_checkpoint_id(graph: Any) -> str:
         return ""
 
 
+def _threads_snapshot_text(path: Path) -> str | None:
+    """读取一份 threads 快照；空文件、缺标题或没有任何 thread 条目视为不可解析。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if not text.lstrip().startswith("# Threads 快照"):
+        return None
+    if "\n### T-" not in text:
+        return None
+    return text
+
+
+def _marker_matches_snapshot(marker: dict, path: Path) -> bool:
+    """最新快照必须正是成功整理产出的那一份，避免把半成品注入上下文。"""
+    if marker.get("status") != "done":
+        return False
+    threads_file = str(marker.get("threads_file") or "").strip()
+    return bool(threads_file) and Path(threads_file).name == path.name
+
+
+def _select_threads_snapshot(threads_root: Path, marker: dict) -> tuple[Path | None, str, str]:
+    """选一份可注入的 threads 快照：优先最新，异常时回退到前一份。
+
+    返回 (path, text, warning)。warning 非空时调用方必须记警告日志。
+    回退而不是直接放弃，是因为旧快照至少是上一次成功整理过的完整状态；
+    注入半成品会把错误结论带进每个会话，代价比少一天新变化更高。
+    """
+    try:
+        files = sorted(threads_root.glob("threads-*.md"))
+    except OSError:
+        return None, "", ""
+    if not files:
+        return None, "", ""
+
+    latest = files[-1]
+    text = _threads_snapshot_text(latest)
+    reason = ""
+    if text is None:
+        reason = f"最新 threads 快照 {latest.name} 无法解析"
+    elif not _marker_matches_snapshot(marker, latest):
+        reason = f"最新 threads 快照 {latest.name} 没有对应的 status=done 整理标记"
+    if not reason:
+        return latest, text or "", ""
+
+    if len(files) >= 2:
+        previous = files[-2]
+        previous_text = _threads_snapshot_text(previous)
+        if previous_text is not None:
+            return previous, previous_text, f"{reason}；已回退到 {previous.name}"
+    return None, "", f"{reason}；没有可回退的快照，本次只注入 index"
+
+
 def _apply_nightly_fold(graph: Any, saver: Any) -> None:
     """启动时应用「昨夜整理成功」→ 时间戳折叠 + 记忆注入（MEMORY_DESIGN §8.2）。
 
     机械操作、零 LLM 成本：发现 marker（v≥2、status=done、consolidated_day=昨天）
     就把今天 00:00 之前的消息 + 上次注入块从 checkpoint 删掉，注入
-    handoff + index.md + 最近 3 天 threads。任何一步不满足就安静跳过；
-    异常只 warning，绝不阻断 router 启动（折叠失败无非是上下文长一点）。
+    handoff + index.md + 最近一份 threads（最新快照损坏或未成功整理时回退到前一份
+    并告警）。任何一步不满足就安静跳过；异常只 warning，绝不阻断 router 启动
+    （折叠失败无非是上下文长一点）。
     """
     if saver is None:
         return  # 无 checkpoint 模式：没有历史可折叠
@@ -500,15 +554,11 @@ def _apply_nightly_fold(graph: Any, saver: Any) -> None:
         except OSError:
             pass
         threads: list[tuple[str, str]] = []
-        try:
-            files = sorted(threads_dir(settings).glob("threads-*.md"))[-3:]
-            for path in files:
-                try:
-                    threads.append((path.name, path.read_text(encoding="utf-8")))
-                except OSError:
-                    continue
-        except OSError:
-            pass
+        selected, threads_text, warning = _select_threads_snapshot(threads_dir(settings), marker)
+        if warning:
+            logger.warning("夜间折叠：%s", warning)
+        if selected is not None and threads_text:
+            threads.append((selected.name, threads_text))
         handoff = str(marker.get("handoff") or "")
         injection = render_memory_injection(
             handoff=handoff,
@@ -527,13 +577,14 @@ def _apply_nightly_fold(graph: Any, saver: Any) -> None:
         graph.update_state(config, {"messages": updates})
         save_state(ledger_root, {"nightly_fold_day": consolidated_day})
         logger.info(
-            "夜间折叠已应用：day=%s 删 %d 条（回吸 %d）、保留 %d 条、注入 index=%dB threads=%d 份",
+            "夜间折叠已应用：day=%s 删 %d 条（回吸 %d）、保留 %d 条、注入 index=%dB threads=%d 份(%s)",
             consolidated_day,
             plan.removed,
             plan.snapped_back,
             plan.kept,
             len(index_text.encode("utf-8")),
             len(threads),
+            selected.name if selected is not None else "无",
         )
     except Exception:
         logger.warning("夜间折叠异常，跳过（不影响启动）\n%s", traceback.format_exc())

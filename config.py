@@ -148,6 +148,11 @@ class Settings(BaseSettings):
     tool_output_head_lines: int = 30
     tool_output_tail_lines: int = 60
 
+    # ---------- 记忆整理 ----------
+    # threads 单条（标题+状态+要点）的字符上限；超出时把多日明细移到主题页/journal，
+    # 条目里只留当前态和外链。提示词引用该配置，不在正文里写死数字。
+    memory_thread_entry_max_chars: int = 1200
+
     # ---------- Worker 三级上下文压缩（agents/compact.py，对齐 Claude Code 级联） ----------
     # 所有阈值按 context_window_tokens 的比例计算，随窗口缩放，不写死绝对值。
     # 有效上下文窗口（比例基准）：30w 有效窗口 × 20% = 6w 的 L2 单批摘要窗口。

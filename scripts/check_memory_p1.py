@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import tempfile
 from datetime import datetime, time as dtime, timedelta
@@ -224,6 +225,24 @@ class _FakeGraph:
                 self.messages.append(u)
 
 
+class _ListHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+def _snapshot(day: str, tid: str) -> str:
+    return (
+        f"# Threads 快照 · {day}\n\n"
+        f"### {tid} · 测试条目\n"
+        f"- 状态：**open** · updated {day}\n"
+        f"- 要点：{day} 当前态。\n"
+    )
+
+
 def check_apply_fold(root: Path) -> None:
     # memory_dir / router_dir 是从 data_dir 派生的 property（config.py 冻结），
     # 所以这里 model_copy 只改 data_dir：router 区 = root/router，记忆区 = root/router/memory。
@@ -231,7 +250,15 @@ def check_apply_fold(root: Path) -> None:
     mem = root / "router" / "memory"
     (mem / "threads").mkdir(parents=True, exist_ok=True)
     (mem / "index.md").write_text("# 记忆索引\n- 页A", encoding="utf-8")
-    (mem / "threads" / "threads-2026-11-21.md").write_text("# threads", encoding="utf-8")
+    for day, tid in (
+        ("2026-11-21", "T-test-21"),
+        ("2026-11-22", "T-test-22"),
+        ("2026-11-23", "T-test-23"),
+        ("2026-11-24", "T-test-24"),
+    ):
+        (mem / "threads" / f"threads-{day}.md").write_text(
+            _snapshot(day, tid), encoding="utf-8"
+        )
 
     fake_settings = real_settings.model_copy(
         update={"data_dir": root, "router_thread_id": "router:main"}
@@ -245,7 +272,7 @@ def check_apply_fold(root: Path) -> None:
             "status": "done",
             "consolidated_day": yesterday,
             "finished_at": now_iso(),
-            "threads_file": "threads/threads-2026-11-22.md",
+            "threads_file": "threads/threads-2026-11-24.md",
             "pages_touched": ["index.md"],
             "handoff": "早上好，昨天讨论了记忆设计。",
         }
@@ -268,6 +295,30 @@ def check_apply_fold(root: Path) -> None:
         injected = [m for m in graph.messages if isinstance(m, SystemMessage) and m.additional_kwargs.get("memory_refresh")]
         check("apply_fold_injected_one", len(injected) == 1, str(len(injected)))
         check("apply_fold_injection_has_handoff", "早上好" in injected[0].content)
+        check(
+            "apply_fold_injects_latest_snapshot_only",
+            "threads-2026-11-24.md" in injected[0].content
+            and "threads-2026-11-23.md" not in injected[0].content
+            and "threads-2026-11-22.md" not in injected[0].content,
+            injected[0].content[:200],
+        )
+        latest_path = mem / "threads" / "threads-2026-11-24.md"
+        check(
+            "marker_must_be_done_and_match_latest",
+            main_router._marker_matches_snapshot(
+                {"status": "done", "threads_file": "threads/threads-2026-11-24.md"},
+                latest_path,
+            )
+            and not main_router._marker_matches_snapshot(
+                {"status": "error", "threads_file": "threads/threads-2026-11-24.md"},
+                latest_path,
+            )
+            and not main_router._marker_matches_snapshot(
+                {"status": "done", "threads_file": "threads/threads-2026-11-23.md"},
+                latest_path,
+            ),
+            "",
+        )
         ids_left = {getattr(m, "id", None) for m in graph.messages}
         check("apply_fold_removed_old", "x1" not in ids_left and "x2" not in ids_left, str(ids_left))
         check("apply_fold_kept_today", "x3" in ids_left, str(ids_left))
@@ -293,6 +344,45 @@ def check_apply_fold(root: Path) -> None:
         graph3 = _FakeGraph([HumanMessage(content="昨天", id="z1", additional_kwargs={"created_at": yest})])
         main_router._apply_nightly_fold(graph3, saver=object())
         check("apply_fold_skips_stale_marker", graph3.update_calls == [], str(graph3.update_calls))
+
+        # 最新快照损坏：回退到前一份，并记警告日志
+        (mem / "threads" / "threads-2026-11-25.md").write_text("", encoding="utf-8")
+        (mem / "last-consolidation.json").write_text(
+            json.dumps(
+                {**marker, "threads_file": "threads/threads-2026-11-25.md"},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        state_file = ledger_dir(fake_settings) / "state.json"
+        if state_file.exists():
+            state_file.unlink()
+        logs = _ListHandler()
+        main_router.logger.addHandler(logs)
+        try:
+            graph5 = _FakeGraph(
+                [HumanMessage(content="昨天", id="w1", additional_kwargs={"created_at": yest})]
+            )
+            main_router._apply_nightly_fold(graph5, saver=object())
+        finally:
+            main_router.logger.removeHandler(logs)
+        injected5 = [
+            m
+            for m in graph5.messages
+            if isinstance(m, SystemMessage) and m.additional_kwargs.get("memory_refresh")
+        ]
+        check(
+            "apply_fold_falls_back_to_previous",
+            len(injected5) == 1
+            and "threads-2026-11-24.md" in injected5[0].content
+            and "threads-2026-11-25.md" not in injected5[0].content,
+            injected5[0].content[:200] if injected5 else "no injection",
+        )
+        check(
+            "apply_fold_fallback_warns",
+            any("回退" in msg for msg in logs.messages),
+            str(logs.messages),
+        )
 
         # 无 checkpoint（saver=None）：直接返回
         graph4 = _FakeGraph([])

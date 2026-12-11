@@ -186,7 +186,9 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     const width = parent.getBoundingClientRect().width;
     document.body.classList.add("is-resizing");
     const onMove = (ev: MouseEvent) => {
-      const next = startRatio + (ev.clientX - startX) / width;
+      // previewRatio 是右侧文件栏占比；鼠标右移时应让分隔条右移、右侧栏收窄，
+      // 所以比例要减小。之前的加号会把分隔条反向推左。
+      const next = startRatio - (ev.clientX - startX) / width;
       setPreviewRatio(Math.min(0.7, Math.max(0.3, next)));
     };
     const onUp = () => {

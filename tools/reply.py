@@ -96,16 +96,7 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
                         "例如 D:\\trae_repo\\aiqa_langgraph_v2\\tests\\test_runtime_supervisor.sh。"
                     ),
                 }
-            if not path.exists():
-                return {
-                    "ok": False,
-                    "error_class": "product_not_found",
-                    "product": item,
-                    "message": (
-                        f"products 里的文件不存在：{path}。"
-                        "请先确认路径；也可以先把路径作为正文说明，不要把它当附件发出去。"
-                    ),
-                }
+
 
         # `reply_to` 是 message_id 而不是正文：模型偶尔会把整段回答塞进来，这里给出
         # 可自我纠正的提示，避免冒泡成 "Error invoking tool ... {kwargs}" 的原始异常。

@@ -61,6 +61,12 @@ _RETRY = RetryTracker()
 
 _BG_LOCK = threading.Lock()
 _BACKGROUND: dict[str, tuple[subprocess.Popen, int | None]] = {}
+_BG_META: dict[str, dict[str, Any]] = {}
+_BG_COMPLETED: list[dict[str, Any]] = []
+_BG_COND = threading.Condition(threading.Lock())
+_BG_NOTIFY: Any = None
+_BG_MONITOR: threading.Thread | None = None
+_BG_COMPLETED_MAX = 100
 
 
 def reset_retry_state() -> None:
@@ -123,21 +129,171 @@ def stub_text(
     return "\n".join(parts)
 
 
-# ----------------------------------------------------------------------------- 后台命令占位
+# ----------------------------------------------------------------------------- 后台命令
+def _bg_tail(log_path: str, lines: int = 40) -> str:
+    try:
+        text = Path(log_path).read_text(encoding="utf-8", errors="replace")
+        return "\n".join(text.splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+def _make_bg_event(command_id: str, status: str, proc: subprocess.Popen, meta: dict[str, Any]) -> dict[str, Any]:
+    started = float(meta.get("started") or time.perf_counter())
+    return {
+        "command_id": command_id,
+        "status": status,
+        "exit_code": proc.poll(),
+        "pid": proc.pid,
+        "log_path": str(meta.get("log_path") or ""),
+        "duration_ms": int((time.perf_counter() - started) * 1000),
+        "tail": _bg_tail(str(meta.get("log_path") or "")),
+    }
+
+
+def _ensure_bg_monitor() -> None:
+    global _BG_MONITOR
+    if _BG_MONITOR is not None and _BG_MONITOR.is_alive():
+        return
+    _BG_MONITOR = threading.Thread(target=_bg_monitor_loop, name="shell-background-monitor", daemon=True)
+    _BG_MONITOR.start()
+
+
+def _bg_monitor_loop() -> None:
+    while True:
+        with _BG_LOCK:
+            active = list(_BACKGROUND.items())
+        if not active:
+            with _BG_COND:
+                _BG_COND.wait(0.5)
+            continue
+
+        finished: list[tuple[str, str, subprocess.Popen, int | None, dict[str, Any]]] = []
+        with _BG_LOCK:
+            for command_id, (proc, job) in active:
+                meta = dict(_BG_META.get(command_id) or {})
+                deadline = meta.get("deadline")
+                status = ""
+                if proc.poll() is not None:
+                    status = "done"
+                elif deadline and time.monotonic() >= float(deadline):
+                    status = "timeout"
+                    _kill_tree(job, proc)
+                if status:
+                    finished.append((command_id, status, proc, job, meta))
+
+        for command_id, status, proc, job, meta in finished:
+            with _BG_LOCK:
+                if command_id not in _BACKGROUND:
+                    continue
+                _BACKGROUND.pop(command_id, None)
+                _BG_META.pop(command_id, None)
+            if job:
+                try:
+                    winjob.close_job(job)
+                except OSError:
+                    pass
+            event = _make_bg_event(command_id, status, proc, meta)
+            with _BG_COND:
+                _BG_COMPLETED.append(event)
+                if len(_BG_COMPLETED) > _BG_COMPLETED_MAX:
+                    _BG_COMPLETED[:] = _BG_COMPLETED[-_BG_COMPLETED_MAX:]
+                _BG_COND.notify_all()
+            callback = _BG_NOTIFY
+            if callback is not None:
+                try:
+                    callback(event)
+                except Exception:
+                    pass
+
+        time.sleep(0.2)
+
+
+def configure_background_notifier(callback: Any) -> None:
+    """worker_runner 注册完成回调：后台任务结束时由 monitor 立即通知 router。"""
+    global _BG_NOTIFY
+    _BG_NOTIFY = callback
+
+
 def register_background_command(
     command_id: str,
     proc: subprocess.Popen,
     job: int | None = None,
+    *,
+    log_path: str = "",
+    timeout_ms: int = 0,
+    started: float | None = None,
 ) -> None:
-    """登记本进程内启动的后台命令（v1 Shell 同步执行，不会调用）。"""
+    """登记本进程内启动的后台命令，并启动完成监视线程。"""
+    meta = {
+        "log_path": log_path,
+        "started": started if started is not None else time.perf_counter(),
+        "deadline": (time.monotonic() + timeout_ms / 1000) if timeout_ms > 0 else None,
+    }
     with _BG_LOCK:
         _BACKGROUND[command_id] = (proc, job)
+        _BG_META[command_id] = meta
+    _ensure_bg_monitor()
+    with _BG_COND:
+        _BG_COND.notify_all()
+
+
+def pending_background_jobs() -> list[str]:
+    with _BG_LOCK:
+        return list(_BACKGROUND)
+
+
+def take_background_events() -> list[dict[str, Any]]:
+    with _BG_COND:
+        events = list(_BG_COMPLETED)
+        _BG_COMPLETED.clear()
+    return events
+
+
+def wait_background_event(timeout_s: float = 1.0) -> dict[str, Any] | None:
+    """等待下一条后台完成事件；超时返回 None。供 worker_runner 的续跑循环使用。"""
+    with _BG_COND:
+        if _BG_COMPLETED:
+            return _BG_COMPLETED.pop(0)
+        if not _BACKGROUND:
+            return None
+        _BG_COND.wait(max(0.05, float(timeout_s)))
+        return _BG_COMPLETED.pop(0) if _BG_COMPLETED else None
+
+
+def background_status(command_id: str) -> dict[str, Any] | None:
+    with _BG_LOCK:
+        entry = _BACKGROUND.get(command_id)
+        meta = dict(_BG_META.get(command_id) or {}) if entry else {}
+    if entry is None:
+        return None
+    proc, _job = entry
+    return {
+        "command_id": command_id,
+        "running": proc.poll() is None,
+        "exit_code": proc.poll(),
+        "pid": proc.pid,
+        "log_path": str(meta.get("log_path") or ""),
+        "tail": _bg_tail(str(meta.get("log_path") or "")),
+    }
+
+
+def stop_all_background() -> int:
+    """停止本进程登记的全部后台命令，返回成功停止的数量。"""
+    with _BG_LOCK:
+        command_ids = list(_BACKGROUND)
+    count = 0
+    for command_id in command_ids:
+        if stop_background_command(command_id):
+            count += 1
+    return count
 
 
 def stop_background_command(command_id: str) -> bool:
-    """停止已登记的后台命令；未登记返回 False（供 worker StopCommand 使用）。"""
+    """停止已登记的后台命令；未登记返回 False。"""
     with _BG_LOCK:
         entry = _BACKGROUND.pop(command_id, None)
+        meta = _BG_META.pop(command_id, {}) or {}
     if entry is None:
         return False
     proc, job = entry
@@ -146,6 +302,16 @@ def stop_background_command(command_id: str) -> bool:
         try:
             winjob.close_job(job)
         except OSError:
+            pass
+    event = _make_bg_event(command_id, "stopped", proc, meta)
+    with _BG_COND:
+        _BG_COMPLETED.append(event)
+        _BG_COND.notify_all()
+    callback = _BG_NOTIFY
+    if callback is not None:
+        try:
+            callback(event)
+        except Exception:
             pass
     return True
 
@@ -367,6 +533,7 @@ def _execute(
     tool_outputs_dir: Path,
     workspace_root: Path,
     confirmed: bool = False,
+    background: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
 
@@ -381,7 +548,9 @@ def _execute(
         )
 
     if timeout_ms is None:
-        timeout_ms = default_timeout_ms
+        # 后台任务默认不设硬超时：由 ShellStatus/StopBackground 管理；
+        # 显式传 timeout_ms 才按毫秒上限杀进程。
+        timeout_ms = 0 if background else default_timeout_ms
     try:
         timeout_ms = int(timeout_ms)
     except (TypeError, ValueError):
@@ -394,13 +563,22 @@ def _execute(
             started=started,
         )
 
-    if timeout_ms <= 0:
+    if timeout_ms < 0:
         return _early_failure(
             command=command,
             shell_name=shell or "auto",
             error_class="parse_error",
-            message="timeout_ms 必须大于 0",
-            hint=f"worker 默认 {default_timeout_ms}，上限 {max_timeout_ms}",
+            message="timeout_ms 不能为负数",
+            hint=f"0 表示后台任务不设硬超时；同步任务默认 {default_timeout_ms}，上限 {max_timeout_ms}",
+            started=started,
+        )
+    if timeout_ms == 0 and not background:
+        return _early_failure(
+            command=command,
+            shell_name=shell or "auto",
+            error_class="parse_error",
+            message="同步 Shell 的 timeout_ms 必须大于 0",
+            hint=f"同步任务默认 {default_timeout_ms}，上限 {max_timeout_ms}",
             started=started,
         )
 
@@ -410,7 +588,7 @@ def _execute(
                 command=command,
                 shell_name=shell or "auto",
                 error_class="router_long_command",
-                message=f"router 侧 Shell 超时上限 {_MAX_ROUTER_TIMEOUT_MS} ms，收到 {timeout_ms} ms",
+                message=f"router 侧 Shell 超时上限 {max_timeout_ms} ms，收到 {timeout_ms} ms",
                 hint="router 不跑长命令：改用 create_session 派 worker，然后本轮结束",
                 hint_key="router_long_command",
                 started=started,
@@ -419,8 +597,8 @@ def _execute(
             command=command,
             shell_name=shell or "auto",
             error_class="parse_error",
-            message=f"worker 侧 Shell 超时上限 {_MAX_WORKER_TIMEOUT_MS} ms，收到 {timeout_ms} ms",
-            hint=f"拆成更小的步骤；单次 timeout_ms 不得超过 {_MAX_WORKER_TIMEOUT_MS}",
+            message=f"worker 侧 Shell 超时上限 {max_timeout_ms} ms，收到 {timeout_ms} ms",
+            hint="拆成更小的步骤；长任务用 Shell(background=True)，或把 WORKER_SHELL_TIMEOUT_MS 调大",
             started=started,
         )
 
@@ -536,6 +714,84 @@ def _execute(
             hint="检查临时目录/工作目录权限",
             started=started,
         )
+
+    if background:
+        if profile == "router":
+            return _early_failure(
+                command=command,
+                shell_name=info.name,
+                error_class="router_background_not_allowed",
+                message="router 不允许启动后台命令",
+                hint="改用 create_session 派 worker，由 worker 启动后台任务",
+                started=started,
+            )
+        command_id = ulid()
+        log_path = Path(tool_outputs_dir) / f"sh_bg_{command_id}.log"
+        job: int | None = None
+        log_file = None
+        try:
+            job = winjob.create_kill_on_close_job()
+        except OSError:
+            job = None
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_file = open(log_path, "ab")
+            proc = subprocess.Popen(
+                argv,
+                shell=False,
+                cwd=str(run_cwd),
+                env=minimal_env(),
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+        except OSError as exc:
+            if log_file is not None:
+                log_file.close()
+            if job:
+                try:
+                    winjob.close_job(job)
+                except OSError:
+                    pass
+            return _early_failure(
+                command=command,
+                shell_name=info.name,
+                error_class="command_not_found",
+                message=f"启动后台 shell 失败：{exc}",
+                started=started,
+            )
+        finally:
+            if log_file is not None:
+                log_file.close()
+        if job:
+            try:
+                winjob.assign_process(job, proc)
+            except OSError:
+                pass
+        register_background_command(
+            command_id,
+            proc,
+            job,
+            log_path=str(log_path.resolve()),
+            timeout_ms=int(timeout_ms),
+            started=started,
+        )
+        body = _base_body(info.name)
+        body.update(
+            {
+                "ok": True,
+                "background": True,
+                "command_id": command_id,
+                "pid": proc.pid,
+                "log_path": str(log_path.resolve()),
+                "duration_ms": int((time.perf_counter() - started) * 1000),
+                "note": (
+                    "后台命令已启动，立即返回；完成后会通过完成事件唤醒 worker/router。"
+                    "可用 ShellStatus(command_id) 查看状态，StopBackground(command_id) 停止。"
+                ),
+            }
+        )
+        return body
 
     try:
         try:
@@ -706,8 +962,16 @@ def build_shell_tools(
     if profile not in ("router", "worker"):
         raise ValueError(f"未知 profile: {profile}")
 
-    max_timeout_ms = _MAX_ROUTER_TIMEOUT_MS if profile == "router" else _MAX_WORKER_TIMEOUT_MS
-    default_timeout_ms = _MAX_ROUTER_TIMEOUT_MS if profile == "router" else _DEFAULT_WORKER_TIMEOUT_MS
+    max_timeout_ms = (
+        int(settings.router_shell_timeout_ms)
+        if profile == "router"
+        else int(settings.worker_shell_timeout_ms)
+    )
+    default_timeout_ms = (
+        max_timeout_ms
+        if profile == "router"
+        else int(settings.worker_shell_default_timeout_ms)
+    )
 
     fallback_cwd = Path(default_cwd).expanduser()
     if not fallback_cwd.is_dir():
@@ -723,19 +987,23 @@ def build_shell_tools(
         timeout_ms: int | None = None,
         shell: str = "auto",
         confirmed: bool = False,
+        background: bool = False,
     ) -> dict[str, Any]:
         """在 Windows 上执行一条命令（无状态：每次新进程 + 独立 Job，cwd/env 不继承）。
 
         每次调用会启动一个全新的独立进程，并建立一个独立的 Windows Job Object。
         cwd 与 env 不会从上一次调用继承——上一次的 cd、$env:XXX=...、Set-Location、
         别名/函数定义，下一次全部消失。需要连续状态时：(1) 在同一次调用的脚本里用
-        ';' 串起来；(2) 用绝对路径；(3) 需要后台常驻的任务，自己在命令末尾用
-        Start-Process 并把 pid 写进产物，不要指望第二次调用还在原进程里。
+        ';' 串起来；(2) 用绝对路径；(3) 预计超过默认超时的长任务用 `background=True`，
+        工具会立即返回 command_id/log_path；完成后由运行时唤醒 worker 与 router，
+        也可用 ShellStatus(command_id) 查看日志，用 StopBackground(command_id) 停止。
 
         边界：
         - shell="auto" 按 pwsh(7) → powershell(5.1) → cmd 顺序探测；
           也可显式传 pwsh / powershell / cmd / wsl。
-        - router profile 的 timeout_ms 上限 30000；worker 上限 600000。
+        - router profile 的 timeout_ms 上限 30000；worker 上限由 WORKER_SHELL_TIMEOUT_MS 配置（默认 600000）。
+        - `background=True` 时立即返回；timeout_ms 省略表示不设硬超时，
+          长任务默认由完成事件驱动，不再阻塞 worker。
         - cwd 不存在直接返回 not_found_path，不执行命令。
         - cwd 落在系统目录（Windows / Program Files / AppData / ProgramData）返回
           cwd_forbidden，不执行命令；盘符根与助手仓库目录仍允许作为 cwd。
@@ -765,6 +1033,39 @@ def build_shell_tools(
             tool_outputs_dir=outputs_dir,
             workspace_root=Path(workspace_root).expanduser(),
             confirmed=bool(confirmed),
+            background=bool(background),
         )
 
-    return [Shell]
+    @tool
+    def ShellStatus(command_id: str, tail_lines: int = 40) -> dict[str, Any]:
+        """查看后台命令状态和日志尾部。没有完成事件时也不阻塞 worker。"""
+        status = background_status(command_id)
+        if status is None:
+            return {
+                "ok": False,
+                "error_class": "background_not_found",
+                "message": f"没有正在运行的后台命令: {command_id}",
+                "hint": "它可能已经完成；完成事件会作为系统消息唤醒 worker。",
+            }
+        tail = str(status.get("tail") or "").splitlines()[-max(1, min(int(tail_lines), 200)):]
+        return {
+            "ok": True,
+            "command_id": command_id,
+            "running": status.get("running"),
+            "exit_code": status.get("exit_code"),
+            "pid": status.get("pid"),
+            "log_path": status.get("log_path"),
+            "tail": "\n".join(tail),
+        }
+
+    @tool
+    def StopBackground(command_id: str) -> dict[str, Any]:
+        """停止一个后台命令并杀掉其进程树。"""
+        stopped = stop_background_command(command_id)
+        return {
+            "ok": stopped,
+            "command_id": command_id,
+            "message": "已停止" if stopped else "未找到该后台命令",
+        }
+
+    return [Shell, ShellStatus, StopBackground]

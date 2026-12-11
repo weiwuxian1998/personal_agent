@@ -142,6 +142,7 @@ class Settings(BaseSettings):
     # 文档 §7.6：router 绝不跑长命令；worker 可以长跑
     router_shell_timeout_ms: int = 30000
     worker_shell_timeout_ms: int = 600000
+    worker_shell_default_timeout_ms: int = 120000
     # 文档 §7.3.4：Shell/WebFetch 长输出阈值
     tool_output_max_lines: int = 2000
     tool_output_max_bytes: int = 64 * 1024

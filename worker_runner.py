@@ -16,6 +16,7 @@ import logging
 import sys
 import traceback
 from pathlib import Path
+from typing import Any
 
 import redis
 
@@ -29,6 +30,13 @@ from config import settings
 from contracts import TaskSpec
 from store.checkpointer import open_checkpointer
 from store.sqlite import Store
+from tools.shell import (
+    configure_background_notifier,
+    pending_background_jobs,
+    stop_all_background,
+    take_background_events,
+    wait_background_event,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent
 logger = logging.getLogger("worker")
@@ -109,6 +117,110 @@ def _run_agent(
     if not text:
         text = "（worker 没有产出文本结论：可能是模型只发了工具调用，或输出为空）"
     return text
+
+
+def _background_prompt(events: list[dict[str, Any]]) -> str:
+    lines = ["[后台命令完成]"]
+    for event in events:
+        lines.append(
+            f"- command_id={event.get('command_id')} "
+            f"status={event.get('status')} exit_code={event.get('exit_code')} "
+            f"log_path={event.get('log_path')}"
+        )
+        tail = str(event.get("tail") or "").strip()
+        if tail:
+            lines.append("日志尾部：\n" + tail[-3000:])
+    lines.append("请根据完成结果继续原任务；不要重复启动同一条命令。")
+    return "\n".join(lines)
+
+
+def _run_with_background(
+    task: TaskSpec,
+    *,
+    checkpointer: Any,
+    control: Any,
+    redis_client: redis.Redis,
+    on_round: Any,
+    resume_text: str = "",
+) -> str:
+    """先跑一轮；有后台任务时保持 worker 存活，完成后用 checkpoint 续跑。"""
+    text = _run_agent(
+        task,
+        checkpointer=checkpointer,
+        control=control,
+        redis_client=redis_client,
+        on_round=on_round,
+        resume_text=resume_text,
+    )
+    while True:
+        events = take_background_events()
+        if events:
+            text = _run_agent(
+                task,
+                checkpointer=checkpointer,
+                control=control,
+                redis_client=redis_client,
+                on_round=on_round,
+                resume_text=_background_prompt(events),
+            )
+            continue
+
+        pending = pending_background_jobs()
+        if not pending:
+            # 补一次 drain，避免“刚检查完 pending、monitor 恰好完成”时提前退出。
+            late_events = take_background_events()
+            if late_events:
+                text = _run_agent(
+                    task,
+                    checkpointer=checkpointer,
+                    control=control,
+                    redis_client=redis_client,
+                    on_round=on_round,
+                    resume_text=_background_prompt(late_events),
+                )
+                continue
+            return text
+
+        if control is not None and control.stop_requested():
+            stop_all_background()
+            return text
+
+        event = wait_background_event(timeout_s=1.0)
+        if event is not None:
+            text = _run_agent(
+                task,
+                checkpointer=checkpointer,
+                control=control,
+                redis_client=redis_client,
+                on_round=on_round,
+                resume_text=_background_prompt([event]),
+            )
+            continue
+        # 长时间后台任务期间也要给 gateway 心跳，避免被误判 stalled。
+        if callable(on_round):
+            on_round()
+
+
+def _notify_background(task: TaskSpec, redis_client: redis.Redis, event: dict[str, Any]) -> None:
+    """后台命令完成时立即写入 router stream，让 gateway 唤醒 router。"""
+    bus = Bus(redis_client)
+    payload = {
+        "task_id": task.task_id,
+        "kind": "background_done",
+        "command_id": event.get("command_id"),
+        "status": event.get("status"),
+        "exit_code": event.get("exit_code"),
+        "log_path": event.get("log_path"),
+        "detail": (
+            f"后台命令 {event.get('command_id')} 完成：status={event.get('status')} "
+            f"exit={event.get('exit_code')} log={event.get('log_path')}；worker 将继续处理结果。"
+        ),
+    }
+    bus.xadd(
+        new_event("worker_notice", "worker", payload, trace_id=task.trace_id),
+        stream=ROUTER_STREAM,
+        maxlen=ROUTER_STREAM_MAXLEN,
+    )
 
 
 def _error_summary(exc: BaseException) -> str:
@@ -232,6 +344,7 @@ def main() -> int:
         inbox_max=settings.worker_inbox_max,
     )
     control.start()
+    configure_background_notifier(lambda event: _notify_background(task, redis_client, event))
 
     text = ""
     error = ""
@@ -256,7 +369,7 @@ def main() -> int:
             saver = None
 
         try:
-            text = _run_agent(
+            text = _run_with_background(
                 task,
                 checkpointer=saver,
                 control=control,
@@ -265,10 +378,12 @@ def main() -> int:
                 resume_text=resume_text,
             )
         finally:
+            stop_all_background()
             if checkpointer_ctx is not None:
                 checkpointer_ctx.__exit__(None, None, None)
             control.close()
     except Exception as exc:
+        stop_all_background()
         control.close()
         status = "error"
         exit_code = 1

@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from config import settings  # noqa: E402
 from tools import winjob  # noqa: E402
 from tools.errors import (  # noqa: E402
     classify_error,
@@ -317,7 +318,9 @@ def main() -> int:
               str(r.get("duration_ms")))
         r = run("Write-Output 'router-default-ok'")
         check("worker.default_timeout", r["ok"], str(r.get("error_class")))
-        r = worker_tool.invoke({"command": "Write-Output 'nope'", "timeout_ms": 600001})
+        r = worker_tool.invoke(
+            {"command": "Write-Output 'nope'", "timeout_ms": settings.worker_shell_timeout_ms + 1}
+        )
         check("worker.limit_reject", r.get("error_class") == "parse_error", str(r.get("error_class")))
         r = run("Write-Output 'nope'", timeout_ms=0)
         check("timeout.invalid", r.get("error_class") == "parse_error", str(r.get("error_class")))

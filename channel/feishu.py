@@ -2,7 +2,8 @@
 
 职责边界（契约 §2 / §6.2）：
 - 本文件只负责「收」与「发」：长连接收事件 → 解析成 `IncomingMessage` → 进程内去重
-  → 交给 `on_message` 回调；`send_text` 调 OpenAPI 发纯文本。
+  → 交给 `on_message` 回调；`send_text` 调 OpenAPI 发消息：正文含结构化 markdown
+  （列表 / 表格 / 代码块 / 链接 / 行内代码）时发 interactive 卡片，否则发纯文本。
 - **不做** Redis XADD、LLM、数据库等业务动作：这些属于 gateway / router，回调必须毫秒级返回。
 
 已在本机 lark-oapi==1.7.5 源码中核实的事实：
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -63,6 +65,14 @@ IMAGE_SUFFIXES: frozenset[str] = frozenset(
     {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff"}
 )
 
+# 卡片（interactive）发送参数（2026-12 官方文档核实）：
+# - 卡片与富文本消息的请求体上限 30KB（「编辑消息」「更新应用发送的消息卡片」）；
+# - 卡片 JSON 2.0 才支持 markdown 里的表格 / 代码块，客户端需 7.20+；
+# - 一张卡片最多 200 个元素，这里只用 1 个 markdown 元素。
+# 单条卡片正文按 6000 字符切：中文按 3 字节/字算约 18KB，留足 JSON 转义余量。
+CARD_CHUNK_CHARS = 6000
+CARD_MAX_BYTES = 28 * 1024
+
 
 def _to_int(value: Any, default: int = 0) -> int:
     """把飞书返回的毫秒时间戳（可能是字符串）安全地转成 int。"""
@@ -101,6 +111,98 @@ def split_text(text: str, *, limit: int = DEFAULT_MAX_TEXT_CHARS) -> list[str]:
     if rest:
         chunks.append(rest)
     return chunks
+
+
+# ---------------------------------------------------------------- 卡片判定与构建
+# 只用于「判断这段正文该走卡片还是纯文本」，匹配到的语法都是卡片 JSON 2.0 富文本
+# 明确支持的（官方文档「富文本（Markdown）」）：标题 / 列表 / 引用 / 表格 / 代码块 /
+# 链接 / 行内代码。代码块与表格在纯文本消息里几乎不可读，才需要卡片。
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_TABLE_SEP_RE = re.compile(r"^ *\|? *:?-{3,}:? *(?:\| *:?-{2,}:? *)*\|? *$")
+_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d{1,3}[.)]) +\S")
+_HEADING_RE = re.compile(r"^ {0,3}#{1,6} +\S")
+_QUOTE_RE = re.compile(r"^ {0,3}> +\S")
+_MD_LINK_RE = re.compile(r"\[[^\]\n]{1,200}\]\(https?://[^)\s]{1,500}\)")
+_INLINE_CODE_RE = re.compile(r"`[^`\n]{1,120}`")
+# 卡片富文本支持除 HTMLBlock 外的标准 markdown；这里只放行飞书文档列出的 HTML 标签，
+# 其余 `<tag>` 视为卡片渲染不了的内容，整条降级为纯文本（`&lt;` 之类本来就不是标签）。
+_RAW_HTML_RE = re.compile(
+    r"</?(?!(?:at|font|text_tag|person|link|number_tag|local_datetime|hr|a)\b)"
+    r"[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>"
+)
+
+
+def has_structured_markdown(text: str) -> bool:
+    """正文里是否出现「纯文本看不了、卡片能渲染」的 markdown 结构。"""
+    previous = ""
+    for line in (text or "").splitlines():
+        if _FENCE_RE.match(line):
+            return True
+        if _LIST_ITEM_RE.match(line) or _HEADING_RE.match(line) or _QUOTE_RE.match(line):
+            return True
+        if "|" in previous and _TABLE_SEP_RE.match(line):
+            return True
+        if _MD_LINK_RE.search(line) or _INLINE_CODE_RE.search(line):
+            return True
+        previous = line
+    return False
+
+
+def _fence_line_count(text: str) -> int:
+    """代码围栏行数；为奇数说明这段文本里有「开了没关」的代码块。"""
+    return sum(1 for line in (text or "").splitlines() if _FENCE_RE.match(line))
+
+
+def has_unsupported_html(text: str) -> bool:
+    """代码块之外是否出现卡片不支持的 HTML 标签（HTMLBlock 是唯一不支持的语法）。"""
+    inside = False
+    token = ""
+    for line in (text or "").splitlines():
+        matched = _FENCE_RE.match(line)
+        if matched:
+            marker = matched.group(1)[0]
+            if not inside:
+                inside, token = True, marker
+            elif marker == token:
+                inside = False
+            continue
+        if inside:
+            continue
+        if _RAW_HTML_RE.search(line):
+            return True
+    return False
+
+
+def build_markdown_card(text: str) -> str:
+    """把一段 markdown 包成卡片 JSON 2.0（单个富文本组件，宽版铺满）。"""
+    card = {
+        "schema": "2.0",
+        "config": {"width_mode": "fill"},
+        "body": {"elements": [{"tag": "markdown", "content": text}]},
+    }
+    return json.dumps(card, ensure_ascii=False, separators=(",", ":"))
+
+
+def plan_markdown_card(text: str) -> tuple[list[str], str]:
+    """决定一段正文能否拆成若干张卡片；不能时返回 `([], 原因)` 供日志排查。
+
+    返回原因（降级时写日志，便于区分「本来就不该用卡片」和「本该用但降级了」）：
+    - `not_structured`：正文没有结构化 markdown，继续走纯文本（正常情况）；
+    - `unsupported_html`：出现卡片渲染不了的 HTML 标签；
+    - `unbalanced_code_fence`：切段后代码块被切开，硬塞会渲染成半截；
+    - `card_too_large`：单张卡片请求体超过 30KB 限制。
+    """
+    if not has_structured_markdown(text):
+        return [], "not_structured"
+    if has_unsupported_html(text):
+        return [], "unsupported_html"
+    chunks = split_text(text, limit=CARD_CHUNK_CHARS)
+    for chunk in chunks:
+        if _fence_line_count(chunk) % 2:
+            return [], "unbalanced_code_fence"
+        if len(build_markdown_card(chunk).encode("utf-8")) > CARD_MAX_BYTES:
+            return [], "card_too_large"
+    return chunks, "ok"
 
 
 class MessageDeduper:
@@ -332,24 +434,64 @@ class FeishuChannel(Channel):
         reply_to_message_id: Optional[str] = None,
         thread_id: Optional[str] = None,
     ) -> SendResult:
-        """发纯文本，失败不抛异常（统一用 `SendResult` 表达）。
+        """发一条消息，失败不抛异常（统一用 `SendResult` 表达）。
+
+        正文含结构化 markdown（列表 / 表格 / 代码块 / 链接 / 行内代码）时发 interactive
+        卡片，让手机端真正渲染出来；其余情况以及卡片不可用时仍发纯文本。
 
         纯空白文本（`text.strip()` 为空）直接拒绝，避免发一条没有任何内容的空消息。
 
-        - 文本超过 `max_text_chars` 时自动分段：
+        - 超过 `max_text_chars`（卡片路径是 `CARD_CHUNK_CHARS`）时自动分段：
           - 有 `chat_id`：第 1 段用 reply（若给了 `reply_to_message_id`），其余段用 create；
           - 没有 `chat_id` 只有 `reply_to_message_id`：所有段都 reply 到同一条消息；
         - 任一段失败就停止后续发送，返回 `ok=False` 并带上失败段的 `code/error`；
-        - 返回的 `message_id` 是**第 1 段**的 ID，供上层幂等记录使用；
+        - 卡片方案不可用（不支持的 HTML / 代码块被切开 / 请求体超 30KB / 卡片发送失败）
+          时降级为该段纯文本，并打 `warning` 日志说明原因；
+        - 返回的 `message_id` 是**第 1 段**的 ID（卡片与文本都一样），供上层幂等记录使用；
         - `thread_id` 仅保留接口形状：飞书消息接口没有对应参数，忽略。
         """
-        chunks = split_text(text, limit=self.max_text_chars)
-        if not chunks or not (text or "").strip():
+        body = text or ""
+        if not body.strip():
             logger.warning("拒绝发送空文本 chat_id=%s", chat_id)
             return SendResult(ok=False, error="empty_text")
         if not chat_id and not reply_to_message_id:
             logger.warning("缺少 chat_id / reply_to_message_id，无法发送")
             return SendResult(ok=False, error="missing_chat_id")
+
+        card_chunks, reason = plan_markdown_card(body)
+        if card_chunks:
+            sizes = [len(build_markdown_card(chunk).encode("utf-8")) for chunk in card_chunks]
+            logger.info(
+                "发送方式 mode=card chat_id=%s parts=%d bytes=%s",
+                chat_id, len(card_chunks), sizes,
+            )
+            return self._send_card_chunks(
+                chat_id=chat_id,
+                chunks=card_chunks,
+                reply_to_message_id=reply_to_message_id,
+            )
+        # `not_structured` 是正常情况（本来就该发纯文本）；其余是卡片降级，用 warning 区分。
+        if reason == "not_structured":
+            logger.info("发送方式 mode=text chat_id=%s reason=%s", chat_id, reason)
+        else:
+            logger.warning("卡片降级为纯文本 chat_id=%s reason=%s", chat_id, reason)
+        return self._send_text_chunks(
+            chat_id=chat_id,
+            text=body,
+            reply_to_message_id=reply_to_message_id,
+        )
+
+    def _send_text_chunks(
+        self,
+        *,
+        chat_id: str,
+        text: str,
+        reply_to_message_id: Optional[str],
+    ) -> SendResult:
+        """纯文本发送（含自动分段）；也是卡片发送失败/不可用时的降级路径。"""
+        chunks = split_text(text, limit=self.max_text_chars)
+        if not chunks:
+            return SendResult(ok=False, error="empty_text")
 
         first_message_id = ""
         for index, chunk in enumerate(chunks):
@@ -369,6 +511,46 @@ class FeishuChannel(Channel):
                     error=result.error,
                     code=result.code,
                 )
+            if index == 0:
+                first_message_id = result.message_id
+        return SendResult(ok=True, message_id=first_message_id)
+
+    def _send_card_chunks(
+        self,
+        *,
+        chat_id: str,
+        chunks: list[str],
+        reply_to_message_id: Optional[str],
+    ) -> SendResult:
+        """按卡片逐段发送；单段卡片失败时只把该段降级为纯文本，不影响已发出的段。"""
+        first_message_id = ""
+        for index, chunk in enumerate(chunks):
+            use_reply = bool(reply_to_message_id) and (index == 0 or not chat_id)
+            content = build_markdown_card(chunk)
+            result = self._send_resource_message(
+                chat_id=chat_id,
+                msg_type="interactive",
+                content=content,
+                reply_to_message_id=reply_to_message_id if use_reply else None,
+            )
+            if not result.ok:
+                logger.warning(
+                    "卡片发送失败，该段降级为纯文本 chat_id=%s part=%s/%s code=%s error=%s bytes=%d",
+                    chat_id, index + 1, len(chunks), result.code, result.error,
+                    len(content.encode("utf-8")),
+                )
+                result = self._send_text_chunks(
+                    chat_id=chat_id,
+                    text=chunk,
+                    reply_to_message_id=reply_to_message_id if use_reply else None,
+                )
+                if not result.ok:
+                    return SendResult(
+                        ok=False,
+                        message_id=first_message_id,
+                        error=result.error,
+                        code=result.code,
+                    )
             if index == 0:
                 first_message_id = result.message_id
         return SendResult(ok=True, message_id=first_message_id)
@@ -447,7 +629,7 @@ class FeishuChannel(Channel):
         content: str,
         reply_to_message_id: Optional[str],
     ) -> SendResult:
-        """用已上传的 `image_key` / `file_key` 发一条消息（图片或文件）。"""
+        """用已构造好的 `content` 发一条指定 `msg_type` 的消息（图片 / 文件 / 卡片）。"""
         started = time.monotonic()
         try:
             if reply_to_message_id:

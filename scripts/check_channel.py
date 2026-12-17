@@ -8,6 +8,7 @@
 - 进程内去重（重复投递只回调一次；回调失败后释放去重键）；
 - 文本分段（不丢字、不超长、按标点优先切）；
 - 发送成功 / 飞书返回失败码 / 网络异常 / 多段中途失败；
+- 卡片发送（结构化 markdown 走 interactive）与四种降级路径；
 - `SendResult` 结构符合冻结定义。
 
 **不访问网络、不发送真实消息**：飞书发送全部用假 API 客户端注入；
@@ -34,6 +35,7 @@ from contracts import IncomingMessage, SendResult, ulid  # noqa: E402
 
 try:
     from channel.feishu import (  # noqa: E402
+        CARD_CHUNK_CHARS,
         DEFAULT_MAX_TEXT_CHARS,
         FeishuChannel,
         MessageDeduper,
@@ -160,6 +162,7 @@ class _FakeMessageApi:
             "reply",
             message_id=request.message_id,
             content=request.request_body.content,
+            msg_type=request.request_body.msg_type,
         )
 
     def create(self, request) -> _FakeResp:
@@ -168,6 +171,7 @@ class _FakeMessageApi:
             receive_id=request.request_body.receive_id,
             receive_id_type=request.receive_id_type,
             content=request.request_body.content,
+            msg_type=request.request_body.msg_type,
         )
 
 
@@ -586,6 +590,64 @@ def t_send_failures() -> str:
     return "业务错误码 / 网络异常 / 多段中途失败 均返回 SendResult(ok=False) 且不抛异常"
 
 
+# ------------------------------------------------------- 9b. 卡片发送与降级
+def t_send_card() -> str:
+    sample = (
+        "## 今日安排\n"
+        "- 09:00 站会\n"
+        "- 10:00 评审\n\n"
+        "| 事项 | 状态 |\n"
+        "|---|---|\n"
+        "| 周报 | 未开始 |\n\n"
+        "```python\n"
+        "print('hi')\n"
+        "```\n"
+        "参考 [文档](https://open.feishu.cn/)\n"
+    )
+
+    channel, api = make_fake_channel()
+    result = channel.send_text(chat_id="oc_check", text=sample, reply_to_message_id="om_user")
+    assert result.ok and result.message_id == "om_out_1", result
+    assert api.calls[0]["kind"] == "reply", api.calls
+    assert api.calls[0]["msg_type"] == "interactive", f"结构化正文未走卡片: {api.calls[0]}"
+    card = json.loads(api.calls[0]["content"])
+    assert card["schema"] == "2.0", f"不是卡片 JSON 2.0: {card.get('schema')}"
+    element = card["body"]["elements"][0]
+    assert element["tag"] == "markdown", element
+    assert element["content"] == sample, "卡片正文与原文不一致"
+    assert "```" in element["content"] and "|---|" in element["content"]
+
+    # 纯文本 / 只有 URL：仍发 text，不为了卡片而卡片
+    for plain in ("你好", "看这里 https://open.feishu.cn/"):
+        channel, api = make_fake_channel()
+        result = channel.send_text(chat_id="oc_check", text=plain)
+        assert result.ok and api.calls[0]["msg_type"] == "text", f"{plain!r} 不应走卡片"
+
+    # 超长代码块会被切段 → 整条降级为纯文本，避免渲染出半截代码块
+    channel, api = make_fake_channel()
+    long_code = "```python\n" + "print('x')\n" * 800 + "```\n"
+    assert len(long_code) > CARD_CHUNK_CHARS
+    result = channel.send_text(chat_id="oc_check", text=long_code)
+    assert result.ok, result
+    assert all(c["msg_type"] == "text" for c in api.calls), api.calls
+    assert "".join(json.loads(c["content"])["text"] for c in api.calls) == long_code
+
+    # 卡片渲染不了的 HTMLBlock → 降级为纯文本
+    channel, api = make_fake_channel()
+    result = channel.send_text(chat_id="oc_check", text="- 看这个\n<div>abc</div>\n")
+    assert result.ok and api.calls[0]["msg_type"] == "text", api.calls
+
+    # 卡片发送失败 → 该段降级为纯文本，内容不丢
+    channel, api = make_fake_channel([_FakeResp(ok=False, code=230099, msg="card invalid")])
+    result = channel.send_text(chat_id="oc_check", text="- a\n- b\n")
+    assert result.ok, result
+    assert [c["msg_type"] for c in api.calls] == ["interactive", "text"], api.calls
+    assert json.loads(api.calls[1]["content"])["text"] == "- a\n- b\n"
+
+    # 真实场景的样例：给 FEISHU_LIVE 探测复用，保证验证的是同一条内容
+    return "结构化正文走 interactive（JSON 2.0 markdown）；纯文本/长代码块/HTML/发送失败均正确降级"
+
+
 # ------------------------------------------------------- 10. 真实发送（显式门控）
 def t_live_send() -> str:
     if os.getenv("FEISHU_LIVE") != "1":
@@ -657,6 +719,7 @@ def main() -> int:
     check("7. 文本分段", t_split_text)
     check("8. 发送成功与自动分段", t_send_success)
     check("9. 发送失败分支", t_send_failures)
+    check("9b. 卡片发送与降级", t_send_card)
     check("10. 真实发送（FEISHU_LIVE 门控）", t_live_send)
 
     failures = [name for name, ok, _ in RESULTS if not ok]

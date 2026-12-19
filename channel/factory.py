@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from config import Settings
 
@@ -23,8 +23,17 @@ if TYPE_CHECKING:
     from channel.base import Channel
 
 
-def build_channel(settings: Settings) -> "Channel":
-    """按 `settings.channel_kind` 返回渠道；未知取值直接失败，不静默降级。"""
+def build_channel(
+    settings: Settings,
+    *,
+    card_store: Optional[Any] = None,
+    on_card_action: Optional[Callable[..., None]] = None,
+) -> "Channel":
+    """按 `settings.channel_kind` 返回渠道；未知取值直接失败，不静默降级。
+
+    `card_store` / `on_card_action` 只对飞书渠道有意义：前者跨进程共享卡片存档，
+    后者把按钮点击转成一条入站消息。控制台渠道忽略这两个参数。
+    """
     kind = (settings.channel_kind or "feishu").strip().lower()
     if kind == "console":
         from channel.console import ConsoleChannel
@@ -41,5 +50,7 @@ def build_channel(settings: Settings) -> "Channel":
             inbox_dir=str(settings.inbox_dir),
             image_max_bytes=settings.feishu_image_max_bytes,
             file_max_bytes=settings.feishu_file_max_bytes,
+            card_store=card_store,
+            on_card_action=on_card_action,
         )
     raise ValueError(f"未知 channel_kind: {settings.channel_kind!r}（支持 feishu/console）")

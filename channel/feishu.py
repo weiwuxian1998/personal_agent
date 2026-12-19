@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -27,7 +28,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import lark_oapi as lark
 from lark_oapi.api.im.v1 import (
@@ -40,6 +41,10 @@ from lark_oapi.api.im.v1 import (
     P2ImMessageReceiveV1,
     ReplyMessageRequest,
     ReplyMessageRequestBody,
+)
+from lark_oapi.event.callback.model.p2_card_action_trigger import (
+    P2CardActionTrigger,
+    P2CardActionTriggerResponse,
 )
 
 from channel.base import Channel, MessageHandler
@@ -72,6 +77,9 @@ IMAGE_SUFFIXES: frozenset[str] = frozenset(
 # 单条卡片正文按 6000 字符切：中文按 3 字节/字算约 18KB，留足 JSON 转义余量。
 CARD_CHUNK_CHARS = 6000
 CARD_MAX_BYTES = 28 * 1024
+
+# 卡片存档有效期与飞书「卡片可更新有效期」对齐（14 天）；超过后回调更新也不会生效。
+DEFAULT_CARD_TTL_S = 14 * 86400.0
 
 
 def _to_int(value: Any, default: int = 0) -> int:
@@ -174,10 +182,14 @@ def has_unsupported_html(text: str) -> bool:
 
 
 def build_markdown_card(text: str) -> str:
-    """把一段 markdown 包成卡片 JSON 2.0（单个富文本组件，宽版铺满）。"""
+    """把一段 markdown 包成卡片 JSON 2.0（单个富文本组件，宽版铺满）。
+
+    `update_multi` 必须从一开始就为 true：后续用 `PATCH /im/v1/messages/:id`
+    主动更新卡片时，要求更新前后两张卡都声明该字段（官方文档明确）。
+    """
     card = {
         "schema": "2.0",
-        "config": {"width_mode": "fill"},
+        "config": {"update_multi": True, "width_mode": "fill"},
         "body": {"elements": [{"tag": "markdown", "content": text}]},
     }
     return json.dumps(card, ensure_ascii=False, separators=(",", ":"))
@@ -203,6 +215,160 @@ def plan_markdown_card(text: str) -> tuple[list[str], str]:
         if len(build_markdown_card(chunk).encode("utf-8")) > CARD_MAX_BYTES:
             return [], "card_too_large"
     return chunks, "ok"
+
+
+def build_action_card(
+    text: str,
+    options: list[dict[str, str]],
+    *,
+    header_title: str = "",
+) -> str:
+    """构造「正文 + 一行按钮」的卡片 JSON 2.0。
+
+    `options` 每项为 `{"label": 展示文案, "action": 动作标识}`；回传值固定写成
+    `{"action": ..., "label": ...}`，回调侧靠 `label` 还原"你点了什么"。
+    """
+    columns: list[dict[str, Any]] = []
+    for option in options:
+        label = str(option.get("label") or option.get("action") or "").strip()
+        action = str(option.get("action") or label).strip()
+        if not label or not action:
+            continue
+        columns.append(
+            {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                    {
+                        "tag": "button",
+                        "type": "default",
+                        "size": "medium",
+                        "text": {"tag": "plain_text", "content": label},
+                        "behaviors": [
+                            {"type": "callback", "value": {"action": action, "label": label}}
+                        ],
+                    }
+                ],
+            }
+        )
+    if not columns:
+        raise ValueError("options 不能为空（label/action 至少要有一项）")
+
+    card: dict[str, Any] = {
+        "schema": "2.0",
+        "config": {"update_multi": True, "width_mode": "fill"},
+        "body": {
+            "elements": [
+                {"tag": "markdown", "content": text},
+                {"tag": "column_set", "horizontal_spacing": "8px", "columns": columns},
+            ]
+        },
+    }
+    if header_title:
+        card["header"] = {
+            "title": {"tag": "plain_text", "content": header_title},
+            "template": "blue",
+        }
+    return json.dumps(card, ensure_ascii=False, separators=(",", ":"))
+
+
+def _iter_card_buttons(node: Any):
+    """递归遍历卡片 JSON，产出所有按钮组件（按钮可能在 column_set / form 里）。"""
+    if isinstance(node, dict):
+        if node.get("tag") == "button":
+            yield node
+        for value in node.values():
+            yield from _iter_card_buttons(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _iter_card_buttons(item)
+
+
+def _button_callback_value(button: dict[str, Any]) -> Any:
+    for behavior in button.get("behaviors") or []:
+        if isinstance(behavior, dict) and behavior.get("type") == "callback":
+            return behavior.get("value")
+    return None
+
+
+def mark_card_decided(card_json: str, clicked_value: Any) -> Optional[str]:
+    """返回「选中项保留、其余按钮 disabled」的新卡片 JSON；找不到匹配项时返回 None。
+
+    这是回调响应用到的就地更新：飞书用响应里的卡片重渲染**同一条**消息，
+    不会新增消息（官方文档：全量更新是"直接取代原卡片"）。
+    """
+    try:
+        card = json.loads(card_json)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(card, dict):
+        return None
+
+    buttons = list(_iter_card_buttons(card))
+    if not buttons:
+        return None
+    if not any(_button_callback_value(button) == clicked_value for button in buttons):
+        return None
+
+    for button in buttons:
+        if _button_callback_value(button) == clicked_value:
+            button.pop("disabled", None)   # 选中的那个保持可读状态
+        else:
+            button["disabled"] = True
+    return json.dumps(card, ensure_ascii=False, separators=(",", ":"))
+
+
+def action_digest(value: Any) -> str:
+    """回传值的稳定摘要，用于「同一 message_id + 同一 value 只认一次」的业务幂等键。"""
+    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()[:12]
+
+
+class InMemoryCardStore:
+    """按 `message_id` 存档卡片 JSON（进程内，带 TTL 与条数上限）。
+
+    回调里拿不到原卡内容，只能靠发送时存档重建。gateway 会注入 Redis 版实现，
+    让「发送进程」与「长连接进程」共享存档；这个内存实现用于控制台/自检。
+    """
+
+    def __init__(self, ttl_s: float = DEFAULT_CARD_TTL_S, max_items: int = 500) -> None:
+        self._ttl_s = float(ttl_s)
+        self._max_items = max(1, int(max_items))
+        self._items: dict[str, tuple[float, str]] = {}
+        self._lock = threading.Lock()
+
+    def save(self, message_id: str, card_json: str) -> None:
+        if not message_id or not card_json:
+            return
+        expires_at = time.time() + self._ttl_s
+        with self._lock:
+            self._items[message_id] = (expires_at, card_json)
+            overflow = len(self._items) - self._max_items
+            if overflow > 0:
+                for key, _ in sorted(self._items.items(), key=lambda kv: kv[1][0])[:overflow]:
+                    self._items.pop(key, None)
+
+    def load(self, message_id: str) -> Optional[str]:
+        with self._lock:
+            entry = self._items.get(message_id)
+            if entry is None:
+                return None
+            expires_at, card_json = entry
+            if expires_at < time.time():
+                self._items.pop(message_id, None)
+                return None
+            return card_json
+
+
+def _card_only_response(card_json: str) -> P2CardActionTriggerResponse:
+    """构造「只更新卡片、不弹 toast」的回调响应；卡片 JSON 解析失败时退化为空响应。"""
+    try:
+        card = json.loads(card_json)
+    except (TypeError, ValueError):
+        return P2CardActionTriggerResponse()
+    if not isinstance(card, dict):
+        return P2CardActionTriggerResponse()
+    return P2CardActionTriggerResponse({"card": {"type": "raw", "data": card}})
 
 
 class MessageDeduper:
@@ -369,6 +535,8 @@ class FeishuChannel(Channel):
         inbox_dir: Optional[str] = None,
         image_max_bytes: int = DEFAULT_IMAGE_MAX_BYTES,
         file_max_bytes: int = DEFAULT_FILE_MAX_BYTES,
+        card_store: Optional[Any] = None,
+        on_card_action: Optional[Callable[..., None]] = None,
     ) -> None:
         self._app_id = app_id
         self._app_secret = app_secret
@@ -379,6 +547,12 @@ class FeishuChannel(Channel):
         self._image_max_bytes = int(image_max_bytes)
         self._file_max_bytes = int(file_max_bytes)
         self._inbox_dir = Path(inbox_dir) if inbox_dir else Path.home() / ".assistant" / "state" / "inbox"
+        # 卡片存档：回调里拿不到原卡内容，只能靠发送时按 message_id 存下来再重建。
+        self._card_store = card_store if card_store is not None else InMemoryCardStore()
+        self._on_card_action = on_card_action
+        self._card_action_deduper = MessageDeduper(ttl_s=max(self._dedupe_ttl_s, 300.0))
+        # chat_id → chat_type（来自入站消息），发卡时一起存档，回调入队时还原会话类型。
+        self._chat_types: dict[str, str] = {}
         # OpenAPI 客户端（发消息用）；长连接客户端是另一个对象，在 run_forever 里创建。
         self._api = (
             lark.Client.builder()
@@ -554,6 +728,136 @@ class FeishuChannel(Channel):
             if index == 0:
                 first_message_id = result.message_id
         return SendResult(ok=True, message_id=first_message_id)
+
+    def send_action_card(
+        self,
+        *,
+        chat_id: str,
+        text: str,
+        options: list[dict[str, str]],
+        header_title: str = "",
+        reply_to_message_id: Optional[str] = None,
+    ) -> SendResult:
+        """发一张「正文 + 按钮」的卡片，并按 message_id 存档供回调重建。
+
+        `options` 每项 `{"label","action"}`；点击后喉回传 `{"action","label"}`。
+        存档失败不回滚发送（用户仍能看到卡片），只是该卡片的点击无法原地更新。
+        """
+        try:
+            content = build_action_card(text, options, header_title=header_title)
+        except ValueError as exc:
+            logger.warning("构造操作卡片失败 chat_id=%s reason=%s", chat_id, exc)
+            return SendResult(ok=False, error=f"invalid_options: {exc}")
+
+        result = self._send_resource_message(
+            chat_id=chat_id,
+            msg_type="interactive",
+            content=content,
+            reply_to_message_id=reply_to_message_id,
+        )
+        if result.ok and result.message_id:
+            try:
+                self._card_store.save(result.message_id, content)
+            except Exception:  # noqa: BLE001 - 存档失败不影响已发出的卡片
+                logger.exception("卡片存档失败 message_id=%s", result.message_id)
+            logger.info(
+                "操作卡片已发送 message_id=%s chat_id=%s buttons=%d bytes=%d",
+                result.message_id, chat_id, len(options), len(content.encode("utf-8")),
+            )
+        return result
+
+    def handle_card_action(self, data: P2CardActionTrigger) -> P2CardActionTriggerResponse:
+        """卡片按钮回调：只做校验 → 重建卡片 → 入队，必须在毫秒级返回。
+
+        长连接是同一个事件循环同步处理，这里等 router 会拖慢 `im.message.receive_v1`
+        的 ACK；因此真正的业务动作一律丢给 `on_card_action` 回调（gateway 只做 XADD）。
+
+        响应体只带 `card`、不带 `toast`：飞书会用这张卡重渲染同一条消息。
+        """
+        try:
+            header = getattr(data, "header", None)
+            event = getattr(data, "event", None)
+            operator = getattr(event, "operator", None)
+            action = getattr(event, "action", None)
+            context = getattr(event, "context", None)
+
+            value = getattr(action, "value", None)
+            message_id = getattr(context, "open_message_id", "") or ""
+            chat_id = getattr(context, "open_chat_id", "") or ""
+            operator_id = getattr(operator, "open_id", "") or ""
+            event_id = getattr(header, "event_id", "") or ""
+
+            logger.info(
+                "收到卡片回调 event_id=%s message_id=%s chat_id=%s operator=%s tag=%s value=%s",
+                event_id, message_id, chat_id, operator_id,
+                getattr(action, "tag", None), value,
+            )
+
+            if not message_id or not chat_id or not isinstance(value, dict) or not value:
+                logger.warning(
+                    "卡片回调参数不完整，返回空响应 event_id=%s message_id=%s chat_id=%s",
+                    event_id, message_id, chat_id,
+                )
+                return P2CardActionTriggerResponse()
+            if not operator_id:
+                logger.warning("卡片回调缺少 operator.open_id，返回空响应 event_id=%s", event_id)
+                return P2CardActionTriggerResponse()
+
+            dedupe_key = f"{message_id}:{action_digest(value)}"
+            if self._card_action_deduper.seen(dedupe_key):
+                logger.info("卡片回调重复点击，跳过入队 message_id=%s value=%s", message_id, value)
+                card_json = self._card_store.load(message_id)
+                return _card_only_response(card_json) if card_json else P2CardActionTriggerResponse()
+
+            card_json = self._card_store.load(message_id)
+            if not card_json:
+                # 常见于网关重启后点旧卡片：无法重建卡片，但点击意图不能丢。
+                logger.warning(
+                    "卡片存档缺失，仅入队不更新卡片 message_id=%s", message_id
+                )
+                self._dispatch_card_action(chat_id, message_id, operator_id, value)
+                return P2CardActionTriggerResponse()
+
+            decided = mark_card_decided(card_json, value)
+            if decided is None:
+                logger.warning(
+                    "卡片里找不到匹配的回传值，丢弃本次点击 message_id=%s value=%s",
+                    message_id, value,
+                )
+                return P2CardActionTriggerResponse()
+
+            self._dispatch_card_action(chat_id, message_id, operator_id, value)
+            return _card_only_response(decided)
+        except Exception:  # noqa: BLE001 - 回调里绝不抛，避免 SDK 回 500 让用户看到报错
+            logger.exception("处理卡片回调失败，返回空响应")
+            return P2CardActionTriggerResponse()
+
+    def _dispatch_card_action(
+        self,
+        chat_id: str,
+        message_id: str,
+        operator_id: str,
+        value: dict[str, Any],
+    ) -> None:
+        """把「用户点了哪个选项」交给 gateway 入队；这里不阻塞、不等待。"""
+        if self._on_card_action is None:
+            logger.warning("未注册卡片回调处理器，丢弃点击 message_id=%s", message_id)
+            return
+        label = str(value.get("label") or value.get("action") or "未知选项")
+        extras = {key: val for key, val in value.items() if key != "label"}
+        text = f'（卡片操作）你点了"{label}"'
+        if extras:
+            text += "；value=" + json.dumps(extras, ensure_ascii=False, separators=(",", ":"))
+        try:
+            self._on_card_action(
+                text=text,
+                chat_id=chat_id,
+                chat_type=self._chat_types.get(chat_id, "p2p"),
+                dedupe_key=f"card:{message_id}:{action_digest(value)}",
+                operator_id=operator_id,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("卡片点击入队失败 message_id=%s", message_id)
 
     def _send_chunk(
         self,
@@ -821,6 +1125,9 @@ class FeishuChannel(Channel):
                 if incoming is None:
                     return
 
+                # 记下 chat_id → chat_type，发操作卡片时一起存档，回调入队时还原。
+                self._chat_types[incoming.chat_id] = incoming.chat_type
+
                 dedupe_key = incoming.message_id or incoming.event_id
                 if deduper.seen(dedupe_key):
                     logger.info(
@@ -845,6 +1152,7 @@ class FeishuChannel(Channel):
         return (
             lark.EventDispatcherHandler.builder("", "")
             .register_p2_im_message_receive_v1(_on_p2_im_message_receive_v1)
+            .register_p2_card_action_trigger(self.handle_card_action)
             .build()
         )
 

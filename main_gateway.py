@@ -528,6 +528,31 @@ def _setup_logging() -> None:
     )
 
 
+class RedisCardStore:
+    """卡片存档的 Redis 实现：发送进程写、长连接进程读，网关重启后仍能重建。
+
+    键名 `asst:card:<message_id>`，TTL 与飞书「卡片可更新有效期」一致（14 天）。
+    """
+
+    def __init__(self, client: redis.Redis, ttl_s: float = 14 * 86400) -> None:
+        self._redis = client
+        self._ttl_s = int(ttl_s)
+
+    @staticmethod
+    def _key(message_id: str) -> str:
+        return f"asst:card:{message_id}"
+
+    def save(self, message_id: str, card_json: str) -> None:
+        if not message_id or not card_json:
+            return
+        self._redis.set(self._key(message_id), card_json, ex=self._ttl_s)
+
+    def load(self, message_id: str) -> Optional[str]:
+        if not message_id:
+            return None
+        return self._redis.get(self._key(message_id))
+
+
 class Gateway:
     def __init__(self, *, console: bool) -> None:
         self._console = console
@@ -538,7 +563,11 @@ class Gateway:
         )
         self._bus = Bus(self._redis)
         self._bus.ensure_router_group()
-        self._channel = build_channel(settings)
+        self._channel = build_channel(
+            settings,
+            card_store=RedisCardStore(self._redis),
+            on_card_action=self.on_card_action,
+        )
         self._outbox_reader = redis.from_url(
             settings.redis_url,
             decode_responses=True,
@@ -633,6 +662,36 @@ class Gateway:
             self.enqueue(message)
         except Exception:
             logger.error("处理入站消息失败\n%s", traceback.format_exc())
+
+    def on_card_action(
+        self,
+        *,
+        text: str,
+        chat_id: str,
+        chat_type: str,
+        dedupe_key: str,
+        operator_id: str,
+    ) -> None:
+        """渠道回调：把一次按钮点击转成一条普通入站消息。
+
+        `dedupe_key` 由渠道按「卡片 message_id + 回传值」算出，直接当 `message_id`
+        用，既复用 Redis 幂等，也保证同一按钮重复点击只入队一次。
+        """
+        try:
+            message = IncomingMessage(
+                channel="feishu",
+                chat_id=chat_id,
+                chat_type=chat_type or "p2p",
+                message_id=dedupe_key,
+                event_id=dedupe_key,
+                sender_id=operator_id,
+                text=text,
+                create_time=int(time.time() * 1000),
+                raw={"source": "card_action", "operator_id": operator_id},
+            )
+            self.enqueue(message)
+        except Exception:
+            logger.error("处理卡片点击失败\n%s", traceback.format_exc())
 
     # ------------------------------------------------------------------ 运行
     def run_forever(self) -> None:

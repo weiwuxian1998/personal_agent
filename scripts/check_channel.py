@@ -9,6 +9,7 @@
 - 文本分段（不丢字、不超长、按标点优先切）；
 - 发送成功 / 飞书返回失败码 / 网络异常 / 多段中途失败；
 - 卡片发送（结构化 markdown 走 interactive）与四种降级路径；
+- 卡片按钮回调（保留选中项、重复点击去重、未知卡片、参数缺失）；
 - `SendResult` 结构符合冻结定义。
 
 **不访问网络、不发送真实消息**：飞书发送全部用假 API 客户端注入；
@@ -648,6 +649,109 @@ def t_send_card() -> str:
     return "结构化正文走 interactive（JSON 2.0 markdown）；纯文本/长代码块/HTML/发送失败均正确降级"
 
 
+# ------------------------------------------------------- 9c. 卡片按钮回调
+def _walk_buttons(node):
+    if isinstance(node, dict):
+        if node.get("tag") == "button":
+            yield node
+        for value in node.values():
+            yield from _walk_buttons(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk_buttons(item)
+
+
+def t_card_action() -> str:
+    from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTrigger
+
+    events: list[dict] = []
+
+    def on_card_action(**kwargs) -> None:
+        events.append(kwargs)
+
+    channel, _api = make_fake_channel()
+    channel._on_card_action = on_card_action
+
+    result = channel.send_action_card(
+        chat_id="oc_check",
+        text="任务卡住了，要重试吗？",
+        options=[{"label": "重试", "action": "retry"}, {"label": "放弃", "action": "abort"}],
+        header_title="任务 t-1",
+    )
+    assert result.ok, result
+    card_message_id = result.message_id
+    archived = channel._card_store.load(card_message_id)
+    assert archived, "卡片 JSON 未存档"
+    archived_card = json.loads(archived)
+    assert archived_card["config"]["update_multi"] is True, "归档卡片缺少 update_multi"
+    assert len(list(_walk_buttons(archived_card))) == 2, "卡片里应有 2 个按钮"
+
+    def click(value: dict, message_id: str = card_message_id) -> P2CardActionTrigger:
+        return P2CardActionTrigger(
+            {
+                "schema": "2.0",
+                "header": {"event_id": f"ev_{value.get('action', 'x')}", "event_type": "card.action.trigger"},
+                "event": {
+                    "operator": {"open_id": "ou_me"},
+                    "action": {"tag": "button", "value": value},
+                    "context": {"open_message_id": message_id, "open_chat_id": "oc_check"},
+                },
+            }
+        )
+
+    # 正常路径：无 toast、选中项保留、其余 disabled、转成一条 user_message
+    response = channel.handle_card_action(click({"action": "retry", "label": "重试"}))
+    assert response.toast is None, "按设计不应返回 toast"
+    assert response.card is not None and response.card.type == "raw"
+    pairs = {
+        button["text"]["content"]: button.get("disabled", False)
+        for button in _walk_buttons(response.card.data)
+    }
+    assert pairs == {"重试": False, "放弃": True}, pairs
+    assert len(events) == 1, f"应入队 1 次，实际 {len(events)}"
+    assert events[0]["text"] == '（卡片操作）你点了"重试"；value={"action":"retry"}', events[0]["text"]
+    assert events[0]["chat_id"] == "oc_check" and events[0]["operator_id"] == "ou_me"
+    assert events[0]["dedupe_key"].startswith("card:")
+
+    # 同一按钮重复点击：不再入队，但仍然返回更新后的卡片（幂等）
+    response2 = channel.handle_card_action(click({"action": "retry", "label": "重试"}))
+    assert len(events) == 1, f"重复点击不应入队，实际 {len(events)}"
+    assert response2.card is not None
+
+    # 另一个按钮仍可点，disabled 状态随之翻转
+    response3 = channel.handle_card_action(click({"action": "abort", "label": "放弃"}))
+    assert len(events) == 2
+    pairs3 = {
+        button["text"]["content"]: button.get("disabled", False)
+        for button in _walk_buttons(response3.card.data)
+    }
+    assert pairs3 == {"重试": True, "放弃": False}, pairs3
+
+    # 未知 message_id（网关重启后点旧卡）：空响应不更新，但点击意图仍入队
+    response4 = channel.handle_card_action(click({"action": "retry", "label": "重试"}, "om_unknown"))
+    assert response4.card is None and response4.toast is None
+    assert len(events) == 3, "未知卡片也应把点击入队，不能静默丢"
+
+    # 参数不完整（没有 value）：空响应且不入队
+    response5 = channel.handle_card_action(
+        P2CardActionTrigger(
+            {
+                "schema": "2.0",
+                "header": {"event_id": "ev_bad"},
+                "event": {
+                    "operator": {"open_id": "ou_me"},
+                    "action": {"tag": "button"},
+                    "context": {"open_message_id": card_message_id, "open_chat_id": "oc_check"},
+                },
+            }
+        )
+    )
+    assert response5.card is None and response5.toast is None
+    assert len(events) == 3, "参数不完整时不应入队"
+
+    return "正常点击保留选中项/禁用其余且无 toast；重复点击不入队；未知卡片仅入队；参数缺失直接空响应"
+
+
 # ------------------------------------------------------- 10. 真实发送（显式门控）
 def t_live_send() -> str:
     if os.getenv("FEISHU_LIVE") != "1":
@@ -720,6 +824,7 @@ def main() -> int:
     check("8. 发送成功与自动分段", t_send_success)
     check("9. 发送失败分支", t_send_failures)
     check("9b. 卡片发送与降级", t_send_card)
+    check("9c. 卡片按钮回调", t_card_action)
     check("10. 真实发送（FEISHU_LIVE 门控）", t_live_send)
 
     failures = [name for name, ok, _ in RESULTS if not ok]

@@ -26,6 +26,12 @@ OUTBOX_STREAM_MAXLEN = 1000
 
 WORKER_STREAM_MAXLEN = 200
 
+# 只给界面看的旁路流：派发等「前端要立刻看到」的事实写这里，**不进 ROUTER_STREAM**
+# （router 消费整条流，多一条就是一次唤醒 + 一轮模型调用）。由 protocol_adapter
+# tail 后经 WS 以 `stream: "ui"` 广播。
+UI_STREAM = "asst:stream:ui"
+UI_STREAM_MAXLEN = 500
+
 ROUTER_HEARTBEAT_KEY = "asst:router:heartbeat"
 ROUTER_SPAWNING_KEY = "asst:router:spawning"
 ROUTER_STATE_KEY = "asst:router:state"

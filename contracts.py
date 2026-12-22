@@ -32,6 +32,8 @@ EVENT_TYPES: frozenset[str] = frozenset(
         "worker_result",
         "worker_message",
         "worker_notice",
+        # 派发事实（新建/复用 worker）：只写 UI 旁路流，router 不消费
+        "worker_dispatch",
         "router_message",
         "timer",
         "system",

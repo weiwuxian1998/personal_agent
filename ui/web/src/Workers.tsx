@@ -25,7 +25,7 @@ export default function Workers({ events }: { events: StreamEvent[] }) {
     const key = `${last.stream}:${last.entry_id}`;
     if (key === lastEventRef.current) return;
     lastEventRef.current = key;
-    if (["worker_result", "worker_notice", "worker_message", "system"].includes(last.event.type)) {
+    if (["worker_dispatch", "worker_result", "worker_notice", "worker_message", "system"].includes(last.event.type)) {
       const t = setTimeout(load, 800);
       return () => clearTimeout(t);
     }

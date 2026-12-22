@@ -76,6 +76,7 @@ from bus.envelope import (
     ROUTER_STATE_KEY,
     ROUTER_STREAM,
     ROUTER_STREAM_MAXLEN,
+    UI_STREAM,
     event_from_redis,
     event_to_redis,
     new_event,
@@ -104,6 +105,15 @@ _ROLE_BY_TYPE = {
     "system": "system",
     "function": "tool",
 }
+
+
+def _stream_alias(key: str) -> str:
+    """Redis stream 名 → 前端认识的 stream 别名（ui = 只给界面看的旁路流）。"""
+    if key == ROUTER_STREAM:
+        return "router"
+    if key == UI_STREAM:
+        return "ui"
+    return "outbox"
 
 
 # ----------------------------------------------------------------------------- 只读 SQLite
@@ -139,6 +149,8 @@ def _task_meta(task_id: str) -> dict:
         out["task_kind"] = spec.get("task_kind") or "general"
         out["chat_id"] = spec.get("chat_id") or ""
         out["created_at"] = spec.get("created_at") or ""
+        # 派发轮的 trace：网页端据此把会话行挂到触发它的那条回复上（task.json 已有，无需新接口）。
+        out["trace_id"] = spec.get("trace_id") or ""
     except (OSError, ValueError):
         pass
     try:
@@ -516,10 +528,10 @@ class StreamHub:
 
     def _run(self) -> None:
         client = redis.from_url(self._url, decode_responses=True, socket_timeout=None)
-        last_ids = {ROUTER_STREAM: "$", OUTBOX_STREAM: "$"}
+        last_ids = {ROUTER_STREAM: "$", OUTBOX_STREAM: "$", UI_STREAM: "$"}
         # 先用历史尾部填充回放缓冲，再从最后一条之后开始 tail
         try:
-            for stream, count in ((ROUTER_STREAM, REPLAY_ON_CONNECT), (OUTBOX_STREAM, 50)):
+            for stream, count in ((ROUTER_STREAM, REPLAY_ON_CONNECT), (OUTBOX_STREAM, 50), (UI_STREAM, 100)):
                 entries = client.xrevrange(stream, count=count) or []
                 for entry_id, fields in reversed(entries):
                     self._append(stream, str(entry_id), fields, replay=True)
@@ -547,7 +559,7 @@ class StreamHub:
         except (ValueError, KeyError):
             logger.warning("无法解析 stream 条目 %s %s", stream, entry_id)
             return
-        item = {"type": "event", "stream": "router" if stream == ROUTER_STREAM else "outbox",
+        item = {"type": "event", "stream": _stream_alias(stream),
                 "entry_id": entry_id, "event": event.to_dict()}
         with self._lock:
             self._buffer.append(item)
@@ -826,7 +838,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/events")
     async def api_events(stream: str = "router", count: int = Query(50, le=500)) -> dict:
-        key = ROUTER_STREAM if stream == "router" else OUTBOX_STREAM
+        key = {"router": ROUTER_STREAM, "ui": UI_STREAM}.get(stream, OUTBOX_STREAM)
         def _read() -> list[dict]:
             out = []
             try:

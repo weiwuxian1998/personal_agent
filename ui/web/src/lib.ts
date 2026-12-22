@@ -158,6 +158,7 @@ export const EVENT_TYPE_LABEL: Record<string, string> = {
   worker_result: "结果",
   worker_message: "提问",
   worker_notice: "通知",
+  worker_dispatch: "派发",
   router_message: "回复",
   timer: "定时",
   system: "系统",

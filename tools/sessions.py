@@ -18,7 +18,7 @@ from langchain_core.tools import tool
 
 from agents.context import current_chat_id, current_trace_id
 from agents.task_kinds import TaskKindError, resolve_task_kind
-from bus.envelope import new_event, stop_key, worker_stream
+from bus.envelope import UI_STREAM, UI_STREAM_MAXLEN, new_event, stop_key, worker_stream
 from bus.stream import Bus
 from config import Settings
 from contracts import TaskSpec, ulid
@@ -197,6 +197,50 @@ class SessionService:
                 creationflags=CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
             )
 
+    def _publish_dispatch(self, task_id: str, *, resumed: bool, fallback_title: str = "") -> None:
+        """写一条「已派发」事件到 UI 旁路流（新建 / 复用两条路径共用同一形态）。
+
+        只给网页端立刻渲染 worker 入口：**不写 ROUTER_STREAM**，router 不会因此
+        多一次唤醒和一轮模型调用。写失败只记日志，绝不回滚已成功的派发。
+        """
+        sid = _norm_session_id(task_id)
+        title = fallback_title
+        task_kind = "general"
+        chat_id = ""
+        created_at = ""
+        task_file = self.settings.workers_dir / task_id / "task.json"
+        try:
+            spec = json.loads(task_file.read_text(encoding="utf-8"))
+            title = str(spec.get("title") or title)
+            task_kind = str(spec.get("task_kind") or task_kind)
+            chat_id = str(spec.get("chat_id") or "")
+            created_at = str(spec.get("created_at") or "")
+        except (OSError, ValueError):
+            pass
+        session = self.store.get_session(sid)
+        if session:
+            title = session.title or title
+            created_at = created_at or session.created_at
+        try:
+            event = new_event(
+                "worker_dispatch",
+                "router",
+                {
+                    "task_id": task_id,
+                    "session_id": sid,
+                    "title": title,
+                    "status": "running",
+                    "chat_id": chat_id or (current_chat_id.get() or ""),
+                    "task_kind": task_kind,
+                    "created_at": created_at,
+                    "resumed": resumed,
+                },
+                trace_id=current_trace_id.get() or "",
+            )
+            self.bus.xadd(event, stream=UI_STREAM, maxlen=UI_STREAM_MAXLEN)
+        except Exception:  # noqa: BLE001 - 界面旁路失败不能拖垮派发本身
+            logger.warning("写派发事件失败 task=%s", task_id, exc_info=True)
+
     def create_session(
         self,
         prompt: str,
@@ -268,6 +312,7 @@ class SessionService:
 
         started_at = _process_started_at(proc.pid)
         self.store.set_pid(session_id, proc.pid, started_at)
+        self._publish_dispatch(task_id, resumed=False, fallback_title=title)
         return {
             "ok": True,
             "task_id": task_id,
@@ -466,6 +511,8 @@ class SessionService:
                 trace_id=current_trace_id.get() or ulid(),
             )
             self.bus.xadd(event, stream=worker_stream(task_id), maxlen=200)
+            # 复用（进程还活着，追加一轮）：同一形态的派发事件，标记 resumed
+            self._publish_dispatch(task_id, resumed=True)
             return {
                 "ok": True,
                 "queued": True,
@@ -505,6 +552,7 @@ class SessionService:
             }
         self.store.set_status(sid, "running")
         self.store.set_pid(sid, proc.pid, _process_started_at(proc.pid))
+        self._publish_dispatch(task_id, resumed=True)
         return {
             "ok": True,
             "queued": True,

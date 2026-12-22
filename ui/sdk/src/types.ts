@@ -9,6 +9,7 @@ export type EventType =
   | "worker_result"
   | "worker_message"
   | "worker_notice"
+  | "worker_dispatch"
   | "router_message"
   | "timer"
   | "system";
@@ -27,7 +28,8 @@ export interface EventEnvelope {
 }
 
 export interface StreamEvent {
-  stream: "router" | "outbox";
+  /** ui = 只给界面看的旁路流（派发通知等），router 不消费 */
+  stream: "router" | "outbox" | "ui";
   entry_id: string;
   event: EventEnvelope;
 }
@@ -52,6 +54,8 @@ export interface SessionItem {
   prompt_preview?: string;
   task_kind?: string;
   chat_id?: string;
+  /** 派发轮的 trace_id（来自 task.json）；网页端用它把会话挂到对应的回复上 */
+  trace_id?: string;
   result_status?: string;
   result_preview?: string;
 }

@@ -74,6 +74,7 @@ def _worker_tools(
         tool_outputs_dir=settings.tool_outputs_dir,
         read_roots=[tool_root, *read_roots],
         write_roots=[tool_root, *write_roots],
+        scan_timeout_s=settings.fs_scan_timeout_s,
     )
     tools.extend(
         build_shell_tools(

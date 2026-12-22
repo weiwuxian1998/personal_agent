@@ -40,6 +40,7 @@ import fnmatch
 import heapq
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -313,6 +314,7 @@ def build_fs_tools(
     max_read_lines: int = 2000,
     read_roots: list[Path] | None = None,
     write_roots: list[Path] | None = None,
+    scan_timeout_s: float = 30.0,
 ) -> list[BaseTool]:
     """构造文件工具集，顺序固定为 [Read, Write, Edit, DeleteFile, Glob, Grep]。
 
@@ -760,7 +762,12 @@ def build_fs_tools(
             keep_n = _clamp(limit, 1, MAX_LIMIT) + 1
             heap: list[tuple[float, str]] = []
             total = 0
+            timed_out = False
+            deadline = time.monotonic() + max(0.1, float(scan_timeout_s))
             for item in matches:
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    break
                 try:
                     if not item.is_file():
                         continue
@@ -790,7 +797,12 @@ def build_fs_tools(
         effective = _clamp(limit, 1, MAX_LIMIT)
         ordered = sorted(heap, key=lambda kv: (-kv[0], kv[1]))
         results = [p for _, p in ordered[:effective]]
-        if total == 0:
+        if timed_out:
+            results.append(
+                f"[已超时] 搜索超过 {float(scan_timeout_s):.0f}s，只返回已遍历到的部分结果；"
+                f"请缩小 path（不要直接搜 D:\\ 盘根）或加更精确的 pattern/glob。"
+            )
+        if total == 0 and not timed_out:
             return [f"[no matches] pattern={pattern!r} root={search_root} (0 个文件)"]
         if total > effective:
             results.append(
@@ -854,11 +866,16 @@ def build_fs_tools(
         skipped_binary = 0
         skipped_large = 0
         was_truncated = False
+        timed_out = False
+        deadline = time.monotonic() + max(0.1, float(scan_timeout_s))
 
         glob_pat = glob.strip() if isinstance(glob, str) and glob.strip() else None
         stop = False
 
         for file_path in files:
+            if time.monotonic() > deadline:
+                timed_out = True
+                break
             if has_excluded_part(file_path, base_root):
                 continue
             if glob_pat and not (
@@ -902,6 +919,12 @@ def build_fs_tools(
             skip_note = ""
             if skipped_binary or skipped_large:
                 skip_note = f"（已跳过 {skipped_binary} 个二进制、{skipped_large} 个 >2MB 文件）"
+            if timed_out:
+                return (
+                    f"[已超时] 搜索超过 {float(scan_timeout_s):.0f}s，未命中；"
+                    f"pattern={pattern!r} root={target}{skip_note}。"
+                    "请缩小 path（不要直接搜 D:\\ 盘根）或加更精确的 pattern/glob。"
+                )
             return (
                 f"[no matches] pattern={pattern!r} root={target}"
                 f"{f' glob={glob_pat!r}' if glob_pat else ''}{skip_note}"
@@ -911,6 +934,11 @@ def build_fs_tools(
         if was_truncated:
             output.append(
                 f"[已截断] 命中数超过上限 {effective} 条；用更精确的 pattern / glob 或限定 path 缩小范围。"
+            )
+        if timed_out:
+            output.append(
+                f"[已超时] 搜索超过 {float(scan_timeout_s):.0f}s，只返回已遍历到的部分命中；"
+                "请缩小 path（不要直接搜 D:\\ 盘根）或加更精确的 pattern/glob。"
             )
         return "\n".join(output)
 

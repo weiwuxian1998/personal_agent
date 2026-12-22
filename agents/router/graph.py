@@ -44,6 +44,7 @@ def build_router(
             tool_outputs_dir=settings.tool_outputs_dir,
             read_roots=[tool_root, *settings.readonly_root_paths, settings.inbox_dir],
             write_roots=[tool_root],
+            scan_timeout_s=settings.fs_scan_timeout_s,
         )
     )
     tools.extend(

@@ -143,6 +143,8 @@ class Settings(BaseSettings):
     router_shell_timeout_ms: int = 30000
     worker_shell_timeout_ms: int = 600000
     worker_shell_default_timeout_ms: int = 120000
+    # Glob/Grep 的目录扫描时间上限（秒）；防止全盘搜索把 router 卡死。
+    fs_scan_timeout_s: float = 30.0
     # 文档 §7.3.4：Shell/WebFetch 长输出阈值
     tool_output_max_lines: int = 2000
     tool_output_max_bytes: int = 64 * 1024

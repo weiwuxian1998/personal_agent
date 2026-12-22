@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trae 宝比对报告 · 2026-12-08</title>
+<style>
+  :root{
+    --ink:#1b1e22;
+    --body:#22262b;
+    --muted:#65707b;
+    --line:#dfe4e9;
+    --line-soft:#edf0f3;
+    --accent:#234a6d;
+    --accent-soft:#7d93a8;
+    --paper:#ffffff;
+    --warm:#fbf7f1;
+    --warm-line:#dfcdb9;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:#e8ebee;
+    color:var(--body);
+    font-family:"Songti SC","SimSun","Noto Serif CJK SC","Source Han Serif SC",serif;
+    font-size:15.5px;
+    line-height:1.92;
+    -webkit-print-color-adjust:exact;
+    print-color-adjust:exact;
+  }
+  .page{
+    position:relative;
+    width:210mm;
+    height:297mm;
+    overflow:hidden;
+    background:var(--paper);
+    margin:0 auto 9mm;
+    padding:21mm 19mm 24mm;
+    box-shadow:0 2px 14px rgba(28,38,48,.13);
+  }
+  .page-footer{
+    position:absolute;
+    left:19mm;right:19mm;bottom:10.5mm;
+    display:flex;justify-content:space-between;align-items:baseline;
+    padding-top:4px;
+    border-top:1px solid var(--line);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    font-size:9.5px;letter-spacing:.4px;color:#8a939c;
+  }
+  h1,h2,h3,h4,.sans{font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif;}
+  h1{margin:0;font-size:44px;line-height:1.18;letter-spacing:1px;font-weight:700;color:var(--ink);}
+  h2{margin:0 0 4px;font-size:25px;line-height:1.35;letter-spacing:.6px;font-weight:650;color:var(--ink);}
+  h3{margin:20px 0 7px;font-size:15.5px;line-height:1.5;font-weight:650;color:var(--accent);letter-spacing:.4px;}
+  h3::before{
+    content:"";display:inline-block;width:3px;height:13px;background:var(--accent-soft);
+    margin-right:8px;vertical-align:-1px;
+  }
+  p{margin:0 0 .78em;text-align:justify;text-justify:inter-ideograph;}
+  strong{font-weight:650;color:#14181d;}
+  code{
+    font-family:"Cascadia Mono",Consolas,"Courier New",monospace;
+    font-size:12.5px;background:#f2f4f6;padding:1px 4px;border-radius:2px;color:#2c465c;
+  }
+  a{color:inherit;text-decoration:none;}
+  .kicker{
+    font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:10.5px;letter-spacing:3px;text-transform:uppercase;
+    color:var(--accent-soft);margin-bottom:10px;
+  }
+  .chapter-head{
+    padding-bottom:12px;margin-bottom:16px;border-bottom:2px solid var(--ink);
+  }
+  .chapter-head h2{font-size:27px;}
+  .dek{
+    margin:8px 0 0;font-size:14.5px;line-height:1.8;color:var(--muted);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  }
+  .lead{font-size:16.5px;line-height:1.95;color:#252b31;}
+  .muted{color:var(--muted);}
+  .small{font-size:13.5px;line-height:1.8;}
+  .contrast{
+    margin:16px 0 4px;padding:11px 14px 11px 15px;
+    background:#f5f7f9;border-left:3px solid #7d93a8;
+    font-size:14px;line-height:1.82;color:#2d343b;
+  }
+  .contrast .label{
+    display:block;margin-bottom:3px;
+    font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:10px;letter-spacing:2px;color:#72808e;
+  }
+  .tradeoff{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0 6px;}
+  .tradeoff > div{
+    border:1px solid var(--line);background:#fbfcfd;padding:10px 13px;
+    font-size:13.6px;line-height:1.78;
+  }
+  .tradeoff h4{
+    margin:0 0 4px;font-size:11px;letter-spacing:1.6px;font-weight:600;
+    color:var(--muted);
+  }
+  .tradeoff ul{margin:0;padding-left:17px;}
+  .tradeoff li{margin-bottom:2px;}
+  .callout{
+    margin:14px 0;padding:12px 15px;
+    background:var(--warm);border:1px solid var(--warm-line);
+    font-size:13.4px;line-height:1.8;
+  }
+  .callout .ct{
+    display:block;margin-bottom:4px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:10.5px;letter-spacing:1.6px;color:#8a6244;
+  }
+  .quote-block{padding-left:16px;border-left:2px solid #c3ccd5;}
+  .page.tight h3{margin-top:15px;}
+  .quote-block p{font-size:15px;line-height:1.95;}
+  table.grid{
+    width:100%;border-collapse:collapse;margin:10px 0 6px;
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    font-size:11.4px;line-height:1.55;
+  }
+  table.grid th{
+    background:#eef1f4;color:#39424b;font-weight:600;text-align:left;
+    border:1px solid #dbe1e6;padding:5px 7px;
+  }
+  table.grid td{
+    border:1px solid #e1e6ea;padding:4px 7px;vertical-align:top;
+  }
+  table.grid tr:nth-child(even) td{background:#fbfcfd;}
+  .ref{
+    font-family:"Cascadia Mono",Consolas,monospace;font-size:10.2px;
+    color:#3f5d76;white-space:nowrap;
+  }
+  .tag{
+    display:inline-block;font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:9.5px;line-height:1.5;padding:0 3px;border:1px solid #c9d2db;
+    border-radius:2px;color:#5f6b77;vertical-align:1px;white-space:nowrap;
+  }
+  /* 封面 */
+  .cover{padding-top:30mm;}
+  .cover .rule{height:3px;background:var(--ink);margin:18mm 0 10mm;}
+  .cover .sub{
+    margin:12px 0 0;font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:16.5px;line-height:1.75;color:#3c454e;letter-spacing:.4px;
+  }
+  .cover .thesis{
+    margin:14mm 0 0;padding:16px 18px;
+    background:#f5f7f9;border-left:4px solid var(--accent);
+    font-size:16px;line-height:1.9;
+  }
+  .cover .thesis .label{
+    display:block;margin-bottom:5px;font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:10px;letter-spacing:2.4px;color:#6d7a87;
+  }
+  .meta{
+    margin-top:16mm;border-top:1px solid var(--line);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+    font-size:12px;line-height:1.9;
+  }
+  .meta .row{display:grid;grid-template-columns:28mm 1fr;gap:6px;padding:6px 0;border-bottom:1px solid var(--line-soft);}
+  .meta .k{color:#8a939c;letter-spacing:.6px;}
+  /* 目录 */
+  .toc{list-style:none;margin:8px 0 0;padding:0;}
+  .toc li{
+    display:flex;align-items:baseline;padding:8px 0;
+    border-bottom:1px solid var(--line-soft);
+    font-size:14.5px;
+  }
+  .toc .num{
+    width:34px;flex:none;font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:11px;color:#98a2ac;letter-spacing:1px;
+  }
+  .toc .t{white-space:nowrap;}
+  .toc .dots{flex:1;border-bottom:1px dotted #c6cdd4;margin:0 9px;transform:translateY(-4px);}
+  .toc .pg{font-family:"PingFang SC","Microsoft YaHei",sans-serif;font-size:11.5px;color:#6d7883;}
+  .toc a:hover .t{color:var(--accent);}
+  .toc-note{
+    margin-top:18px;padding-top:10px;border-top:1px solid var(--line);
+    font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:11.5px;line-height:1.8;color:#77828d;
+  }
+  @media print{
+    @page{size:A4;margin:0;}
+    body{background:#fff;}
+    .page{margin:0;box-shadow:none;break-after:page;page-break-after:always;}
+    .page:last-child{break-after:auto;page-break-after:auto;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ================= 封面 ================= -->
+<section class="page cover" id="p1">
+  <div class="kicker">产品机制比对 · 合并版</div>
+  <h1>trae 宝<br>比对报告</h1>
+  <p class="sub">一套主控—子会话机制的自我说明<br>与 personal_agent 的简要对照</p>
+  <div class="rule"></div>
+  <div class="thesis">
+    <span class="label">一句话结论</span>
+    我这套把成本花在边界上：会话即隔离单元、任务书必须自足、确认由外部执行、失败要能判定；它这套把成本花在能力上：工具切得细、执行面铺得开。前者买到的是可信，后者买到的是能干活。
+  </div>
+  <div class="meta">
+    <div class="row"><div class="k">对照对象</div><div>Trae（主控—子会话机制）／ personal_agent（router · worker · gateway · memory）</div></div>
+    <div class="row"><div class="k">日期</div><div>2026-12-08</div></div>
+    <div class="row"><div class="k">写法</div><div>正文讲“我怎么设计、为什么这么切、代价是什么”；personal_agent 每处只留一句对照</div></div>
+    <div class="row"><div class="k">证据</div><div>文件与行号集中在附录，正文不铺证据</div></div>
+    <div class="row"><div class="k">来源</div><div>《产品逻辑问题清单》《工具、能力与职责边界对照报告》，按主题合并去重</div></div>
+  </div>
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 1 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 目录 ================= -->
+<section class="page" id="p2">
+  <div class="chapter-head">
+    <div class="kicker">Contents</div>
+    <h2>目录</h2>
+    <p class="dek">前半部分给结论与总对照，后半部分按机制逐层展开。右侧页码可点击跳转。</p>
+  </div>
+  <ul class="toc">
+    <li><span class="num">01</span><a class="t" href="#ch1">对照下来最值得改的几点</a><span class="dots"></span><span class="pg">3</span></li>
+    <li><span class="num">02</span><a class="t" href="#ch2">router 层的自我对照</a><span class="dots"></span><span class="pg">4</span></li>
+    <li><span class="num">03</span><a class="t" href="#ch3">派活的判断依据</a><span class="dots"></span><span class="pg">5</span></li>
+    <li><span class="num">04</span><a class="t" href="#ch4">会话与上下文：一个主控如何不串台</a><span class="dots"></span><span class="pg">7</span></li>
+    <li><span class="num">05</span><a class="t" href="#ch5">记忆的写入与检索</a><span class="dots"></span><span class="pg">9</span></li>
+    <li><span class="num">06</span><a class="t" href="#ch6">上下文与历史：压缩与重读</a><span class="dots"></span><span class="pg">11</span></li>
+    <li><span class="num">07</span><a class="t" href="#ch7">派发与回收：子会话的生命周期</a><span class="dots"></span><span class="pg">13</span></li>
+    <li><span class="num">08</span><a class="t" href="#ch8">产物的交付口径</a><span class="dots"></span><span class="pg">15</span></li>
+    <li><span class="num">09</span><a class="t" href="#ch9">权限与确认：可绕过与不可绕过</a><span class="dots"></span><span class="pg">17</span></li>
+    <li><span class="num">10</span><a class="t" href="#ch10">失败如何暴露</a><span class="dots"></span><span class="pg">19</span></li>
+    <li><span class="num">11</span><a class="t" href="#ch11">成本账本与主动打扰</a><span class="dots"></span><span class="pg">21</span></li>
+    <li><span class="num">12</span><a class="t" href="#ch12">如果只改三件事</a><span class="dots"></span><span class="pg">23</span></li>
+    <li><span class="num">13</span><a class="t" href="#ch13">附：证据索引</a><span class="dots"></span><span class="pg">24</span></li>
+  </ul>
+  <div class="toc-note">
+    读法建议：只关心结论，看第 1、2、12 章；关心机制，从第 3 章顺读；需要核对出处，直接翻附录。正文中不再逐个标注文件路径，所有代码行号、实测数值与推断分级都在附录里一一对应。
+  </div>
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 2 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 1 章 ================= -->
+<section class="page" id="p3">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 01</div>
+    <h2 id="ch1">对照下来最值得改的几点</h2>
+    <p class="dek">两份来源报告各列了五个问题。去重之后，真正影响信任的集中在六条，按“发生一次是否可补救”排序。</p>
+  </header>
+
+  <p class="lead">先说结论：它缺的不是能力，而是三条契约——谁在说话、话有没有送到、谁批准了。能力可以慢慢加，契约缺一次就会留下无法解释的事故。</p>
+
+  <table class="grid">
+    <thead>
+      <tr><th style="width:46px">级别</th><th style="width:150px">该改什么</th><th>一句话理由</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>P0</td><td><strong>会话与发送者进契约</strong></td><td>所有入口共用一个上下文，回复默认落到本批最后一个会话；输入不带 <code>chat_id</code> / <code>sender</code>，输出就无法可靠回到来源会话。</td></tr>
+      <tr><td>P0</td><td><strong>回复要有送达闭环</strong></td><td>实测 3 个真实用户消息轮一条都没发出，其中 2 次模型已生成“等结果回来一并给你”这类内部话；用户看到的是沉默。</td></tr>
+      <tr><td>P0</td><td><strong>确认外部化</strong></td><td><code>confirmed</code> 由模型自己填，审批表在库里但业务从未调用；等于模型可以给自己签字。</td></tr>
+      <tr><td>P1</td><td><strong>定时推送要有投递目标</strong></td><td><code>dispatch=worker</code> 的结果先回 router 再转一手；80/206 个任务没有 <code>chat_id</code>，只能推给“最后说话的人”。</td></tr>
+      <tr><td>P1</td><td><strong>记忆注入按索引收敛</strong></td><td>只注入索引文件加一份最新 threads，28 个事实页不在注入层；threads 16 天从 6.4KB 涨到 62KB。</td></tr>
+      <tr><td>P1</td><td><strong>失败与成本可见</strong></td><td>worker 发布失败时 router 收不到；usage 记了但没暴露；异常大多只能靠人翻日志发现。</td></tr>
+    </tbody>
+  </table>
+
+  <p>前三条属于“一次发生就无法补救”的类别：串错会话、该回没回、未经同意就执行，事后都无法用一句道歉抹平。后三条属于慢性损耗：单次不致命，但每天都在推高成本、制造“它是不是又忘了”的怀疑。</p>
+
+  <div class="callout">
+    <span class="ct">关于证据</span>
+    本报告的证据分级沿用来源材料：可直接在文件行号处看到的记为代码事实；来自本机 turns / inbox / memory / logs 的记为实测；由两者推出但未直接观测的记为推断。所有条目在附录中对号入座。有一处原推断已被实测推翻，单独放在附录 J，正文不再重复。
+  </div>
+
+  <p>如果只愿意动三处，第 12 章给了合并后的版本：会话与身份、送达闭环、确认外部化。记忆注入的收敛排在第四，因为它的链路本身已经跑通，问题在结构而不在通路。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 3 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 2 章 ================= -->
+<section class="page" id="p4">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 02</div>
+    <h2 id="ch2">router 层的自我对照</h2>
+    <p class="dek">以下为报告所有者本人撰写，原文照录，未改写、未扩写。这一层不使用 worker 的观察，基线只有主控自己。</p>
+  </header>
+
+  <div class="quote-block">
+    <p>这一层不借 worker 的观察，基线就是我自己：同一个“唯一对用户说话的主控”角色，对照我手上实际有的工具与纪律。</p>
+
+    <p><strong>一、派活还是自己干。</strong> 我按“交付物是不是同一件事”判断复用，不按目录或仓库判断；新起的条件是目标无关、另一个交付物、或需要另一个工作目录。它这边的问题是反向的：router 自己留着完整写权限与 Shell，缺一条“什么该自己做”的硬约束，容易既当裁判又当运动员。我这边明确只做会话协调、记忆、调度与直接可答的问题，其余一律交出去。</p>
+
+    <p><strong>二、记忆。</strong> 我的做法是按需检索：请求明显自足才跳过，涉及路径、历史、既有决定时默认先查；查到之后与现状冲突，以能验证的现状为准，并说明记忆已过期。它是全局单例、清晨整块注入，一人一套记忆没问题，两个人就会串。这一层我的优势不在“记得多”，而在“分得清谁的、什么时候该查”。</p>
+
+    <p><strong>三、呈现。</strong> 我的产物用显式字段交付，路径和链接集中给出，正文只需要说清结论；它这边产物靠正文里的路径散落，缺一个统一的交付口径。这一条它对得不差，但没成规矩。</p>
+
+    <p><strong>四、确认。</strong> 我的原则是：权限由用户决定，模型不能自我批准；需要打断的问题就问，回答回填给同一个执行者。它的 <code>confirmed</code> 由模型自填，等于自己给自己签字；而 worker 又没法同步等用户回答，容易出现“问了但没人答，于是自己决定”。这是最值得先修的一条。</p>
+
+    <p><strong>五、失败。</strong> 我宁可报失败也不假装完成。它会静默丢消息，且账面上仍记成功——这是我最不能接受的一种失败形态，因为它让“看起来正常”变成不可信。</p>
+
+    <p><strong>六、成本。</strong> 这一条我并不占优：我这侧也不给逐轮账单。差别在于它其实记了 usage，只是没暴露给用户；把它摆出来比让我这边新增账本更省事。</p>
+  </div>
+
+  <p class="small muted" style="margin-top:18px;">上面六条是总纲。从第 3 章起，逐层展开“我为什么这么切”，每节末尾用一句话交代它这边的情况。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 4 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 3 章 ================= -->
+<section class="page" id="p5">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 03</div>
+    <h2 id="ch3">派活的判断依据</h2>
+    <p class="dek">派活在我这里不是“忙不过来才找人”，而是默认动作。主控的价值是判断与收口，不是亲手搬每一块砖。</p>
+  </header>
+
+  <h3>3.1 主控只留四类事</h3>
+  <p>我给自己划的保留区很小：<strong>会话协调</strong>，把用户的一句话翻译成可执行的任务书，决定什么时候追问、什么时候先做；<strong>记忆</strong>，判断这次该不该查、该不该写、写完放哪一层；<strong>调度</strong>，决定复用还是新起、并行还是串行、失败后重派还是放弃；<strong>直接可答</strong>，不需要工具的问答、澄清与确认。</p>
+  <p>除此之外都交出去：读长文件、跨仓库搜索、批量改写、跑构建与测试、浏览器验证、独立调研、生成大体积产物。理由不是“这些事低级”，而是这些事会产生大量中间输出，而主控的上下文要留给判断。</p>
+
+  <h3>3.2 四个判断问题</h3>
+  <p>真正落到一次决策，我只问四个问题，顺序固定：</p>
+  <p><strong>第一，交付物是不是同一件事。</strong> 是同一份报告的改稿、同一个 bug 的复现、同一个结论的补证，就复用已有执行者；不是同一件，哪怕在同一个目录里，也新起。这条标准刻意不看目录、不看仓库，因为目录只是存放位置，不是任务边界。</p>
+  <p><strong>第二，是否需要另一个工作目录。</strong> 需要另起目录、另一个仓库、另一套依赖，基本等于另一个交付物，新起更干净。复用会把上一个任务的工作目录、假设和中间文件带进来，省下的启动成本通常抵不过污染成本。</p>
+  <p><strong>第三，目标是否无关。</strong> “顺便再看一下”如果和原目标没有共同的验收标准，就是新任务；有关系但只是追加约束，才算同一件事的延续。</p>
+  <p><strong>第四，是否需要保护主上下文。</strong> 预计输出很大、需要反复试错、会读几十个文件，即使我自己也能做，也交出去。这不是能力判断，是成本判断。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 5 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p6">
+  <h3>3.3 任务书就是接口</h3>
+  <p>子会话是无状态的：它不继承我们的对话，不知道上一轮说过什么，也不能反过来问我“你刚才指的是哪个文件”。它只拿到我写的一份任务书，跑完返回一份摘要。所以任务书的质量直接等于结果的质量，这一点没有补救机制。</p>
+  <p>我写任务书时固定放六样东西：目标（做完什么算完成）、背景（为什么做、给谁看）、范围（涉及哪些文件、目录、仓库）、权限（能改什么、绝对不能碰什么）、产物（要文件还是只要结论、放哪里）、验证（怎么证明它做对了）。禁止使用“如上所述”“按之前的来”这类指代——子会话没有“上”，也没有“之前”。</p>
+  <p>返回也按同一接口收：结论、关键证据、产物绝对路径、未解决的风险。过程留在它自己的上下文里，不回流到我这里；失败也只污染它自己，不会把我这一轮的上下文搅浑。</p>
+
+  <div class="tradeoff">
+    <div>
+      <h4>好处</h4>
+      <ul>
+        <li>主上下文只进结论，不进过程，长任务不会把判断力挤掉。</li>
+        <li>失败局部化：一个子会话跑偏，不会连带污染其他任务。</li>
+        <li>可并行：互不依赖的交付物可以同时开工。</li>
+        <li>权限面收窄：子会话拿的是受限工具集，不是主控的全部能力。</li>
+      </ul>
+    </div>
+    <div>
+      <h4>代价</h4>
+      <ul>
+        <li>任务书写不全就返工，返工往往比自己做更贵。</li>
+        <li>子会话不能问用户，缺信息只能假设或回报，假设错就整条跑偏。</li>
+        <li>中间状态要我来搬，两个子会话不共享上下文。</li>
+        <li>不能嵌套派发，复杂任务要一次分解到位。</li>
+      </ul>
+    </div>
+  </div>
+
+  <p>复用也要说清楚：在我这里，复用不是“它还记得”，而是“我把已经确认的状态重新交给它”。同一个交付物的追问、修改、验证可以续；目标无关、另一个产物、另一个目录、原任务已清理，就新起。这条规则和“交付物是不是同一件事”是同一句话的两种说法。</p>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它也有 router / worker 的切分，工具面甚至切得更细；但“什么该自己做”只写在提示词里，router 保留完整写权限和短命令 Shell，容易既当裁判又当运动员。worker 缺信息时又被要求先按最保守假设执行，而提问是异步的，问了不一定有人答。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 6 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 4 章 ================= -->
+<section class="page" id="p7">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 04</div>
+    <h2 id="ch4">会话与上下文：一个主控如何不串台</h2>
+    <p class="dek">我的隔离单元是会话，不是“最后说话的人”。这条选择决定了输入带什么、回复回哪里、记忆怎么共享。</p>
+  </header>
+
+  <h3>4.1 一个会话，一份上下文</h3>
+  <p>每次对话是一个独立上下文：有自己的工作目录、权限模式、历史消息和未完成事项。跨会话共享的东西只有显式记忆——用户画像、项目规则、按日期归档的结论；原始对话不共享。A 会话里说过的隐私、偏好、临时决定，不会自动出现在 B 会话的输入里。</p>
+  <p>输入侧，我不需要猜“这是私聊还是群”：会话本身就是场景。输出侧，我的回复只回到当前会话，不需要从一批事件里挑一个 <code>chat_id</code>。子会话更彻底——它只知道我写的任务书，连别的会话存在都不知道。</p>
+
+  <h3>4.2 为什么把会话当边界</h3>
+  <p>因为会话是最小可信单位。谁在说话、在什么场景、能看到什么，这些问题的答案应该由结构给出，而不是由模型从“最近一条消息”里推断。一旦让模型推断，它就必须在信息不足时“表现得很懂”，而表演出来的理解正是串台事故的起点。</p>
+  <p>把身份放进结构，还有一个副作用：记忆的使用会变克制。既然隔离靠会话，记忆就只需要承担“跨会话的稳定事实”，不需要承担“刚才聊到哪了”。后者属于工作记忆，应该留在会话里，而不是每天凌晨被折叠成一份全局快照。</p>
+  <p>反过来看，如果所有入口共用一个线程、回复目标取全局最后会话，那么“答错人”不是模型失误，而是契约没有提供正确答案。模型只能在错误的前提下尽量猜对，猜错的概率随并发会话数上升。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 7 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p8">
+  <h3>4.3 代价：连续性要靠显式搬运</h3>
+  <p>会话隔离不是免费的。同一件事在两个会话里出现，我要重新建立背景；跨天的长任务，我要把关键结论写进记忆或在任务书里重述，而不是指望“它记得昨天”。这确实比“全局一份上下文”麻烦，但麻烦是可见的、可控的；串台是隐形的、事后才发现的。</p>
+  <p>另一个代价是记忆的边界要守得住。如果我把所有东西都往记忆里写，会话隔离就会被记忆重新糊起来——A 的偏好通过记忆进入 B，等于绕过了隔离。所以写入要克制：只写稳定偏好、项目规则、明确要求记住的结论，不写一次性上下文。</p>
+
+  <h3>4.4 上下文预算：工作台不是档案库</h3>
+  <p>主控的上下文是工作台，只放当前判断需要的东西。历史消息、长文件、工具原始输出，属于档案，应该留在磁盘上，需要时再读。这个区分带来两个直接好处：长任务不会因为上下文膨胀而变笨；多会话并发时，每个会话各自承担自己的上下文，不互相挤占。</p>
+  <p>需要长背景时，我的做法是先摘要再带入：把“为什么要这个背景、结论是什么、涉及哪几个文件”写成几行，而不是整段粘贴。摘要会丢细节，所以关键结论必须同时落到文件或记忆里，保证还能查回来。</p>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它是单 router 线程、单记忆目录，所有入口共用一份上下文，回复目标取本批最后一个 <code>chat_id</code>，网页入口实际是“替最后说话的人发飞书”。输入摘要里也没有发送者和会话类型，所以“这是私聊还是群”只能靠模型猜。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 8 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 5 章 ================= -->
+<section class="page" id="p9">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 05</div>
+    <h2 id="ch5">记忆的写入与检索</h2>
+    <p class="dek">我的记忆不是一份“关于用户的大文档”，而是四层分工明确的笔记。写入要窄，检索要准，冲突要认现状。</p>
+  </header>
+
+  <h3>5.1 四层，各管一件事</h3>
+  <p><strong>工作记忆</strong>是当前会话，管“这件事做到哪了”，会话结束就自然退场。<strong>日期层</strong>是每天的 topics 与会话记录，管“那天具体发生了什么”，按日期归档，用于回溯而不是默认注入。<strong>项目层</strong>是项目规则、硬约束、踩过的坑，管“在这个仓库里什么不能做”。<strong>用户层</strong>是跨项目的偏好与背景，管“这个人习惯怎么协作”。</p>
+  <p>四层分开的好处是：每层可以独立过期、独立纠正。用户改了一个项目约定，只动项目层；用户换了技术栈，只动用户层；某天的细节过时了，日期层原样留着也不影响判断。如果全部压成一份记忆，任何一处过期都会污染整体。</p>
+
+  <h3>5.2 写是显式的，不是每轮摘要</h3>
+  <p>我只在三种情况下写：用户明确说“记住”；我发现了一条稳定规则（例如“这个项目的路径必须走配置，不许硬编码”）；用户纠正了我，并且纠正本身是长期有效的。写入动作有明确落点——追加到哪一层、哪个文件，是可以指认的，不是“模型内部记住了”。</p>
+  <p>这样做的好处是可审计：用户问“你记了什么”，我能指到具体文件；发现记错了，删掉那一条就行，不会牵一发动全身。代价是它依赖我的判断：什么值得记、记到哪层、要不要合并。判断失误的表现很直接——要么记太多把记忆变成噪音，要么漏记，第二天表现为“忘了”。</p>
+  <p>我刻意不做“每轮自动摘要进记忆”。自动摘要看起来勤奋，实际上会把一次性上下文、模型的临时推测、用户的玩笑话一起固化，几个月后没人敢删。记忆一旦不可信，后面所有“按记忆回答”都会变成风险。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 9 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p10">
+  <h3>5.3 读是按需检索，不是开机灌入</h3>
+  <p>每次请求先做一个很短的判断：这句话是否明显自足。像“把这段改成被动语态”这种，不需要查记忆；一旦涉及路径、历史、既有决定、用户偏好、项目约束，默认先查。查法也固定：先看最近两天的 topics 提取关键词，再在记忆目录里做关键词检索，命中后按会话 id 下钻到具体记录。</p>
+  <p>检索之后如果和现状冲突，以能验证的现状为准，并明确说明“记忆里的这条已经过期”。我不做“记忆优先”的假设，因为记忆是某一天的快照，而现状是可以当场验证的。冲突处理的关键不是谁更权威，而是谁可验证。</p>
+
+  <h3>5.4 为什么不全量注入</h3>
+  <p>全量注入把“检索”变成了“碰运气”：所有事实一次性摆在上下文里，过期条目和当前条目混在一起，模型无法分辨哪条还有效，只能靠语气和位置猜。更糟的是成本——注入体积每天都在付，而且随记忆增长线性上升。记忆越全，单轮越贵，判断反而越差。</p>
+  <p>按需检索的代价也很清楚：它依赖我判断“该不该查”，漏查就表现为忘事；关键词检索没有语义召回，换个说法可能找不到；记忆文件本身也会膨胀，需要定期收敛。但这些都是可见的、可修的，而“全量注入导致答旧事实”通常要等到用户被误导才发现。</p>
+
+  <div class="tradeoff">
+    <div>
+      <h4>好处</h4>
+      <ul>
+        <li>注入成本低，长会话不被记忆挤占。</li>
+        <li>过期条目可以逐条纠正，不污染整体。</li>
+        <li>记忆是证据，不是氛围：能指到文件与日期。</li>
+      </ul>
+    </div>
+    <div>
+      <h4>代价</h4>
+      <ul>
+        <li>漏查就是忘事，且用户不一定知道是没查。</li>
+        <li>没有语义检索，只能靠关键词与目录结构。</li>
+        <li>需要定期整理，否则文件本身会变成新的噪音。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它是全局一份记忆、清晨整块注入索引文件加一份最新 threads，28 个事实页反而不在注入层；index 里又夹带具体事实，threads 16 天从 6.4KB 涨到 62KB。这等于每天把“索引 + 最近的流水”一起灌进去，却把真正的事实留在需要碰运气才能翻到的地方。（一处相关推断已被实测推翻，见附录 J。）
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 10 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 6 章 ================= -->
+<section class="page" id="p11">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 06</div>
+    <h2 id="ch6">上下文与历史：压缩与重读</h2>
+    <p class="dek">三种“忘”对应三种机制：容量不够、主题切换、任务隔离。共同点是先把结论写下来，再让上下文退场。</p>
+  </header>
+
+  <h3>6.1 三种机制，各管一种遗忘</h3>
+  <p><strong>自动压缩</strong>管容量性遗忘。会话接近上限时，系统层把早期消息压成摘要，保留最近的工作现场，对话可以继续，不必手动开新局。它解决的是“装不下”，不解决“该不该记得”。</p>
+  <p><strong>主动交接</strong>管主题性遗忘。一件事做完、要换到另一个不相干的任务时，我会写一份 handoff：目标、结论、关键文件、未决问题、下一步。然后在新窗口里只带这份交接，不带旧对话。它的价值不是省 token，而是让“换题”变成一个显式动作，而不是让旧题目的假设悄悄污染新题目。</p>
+  <p><strong>子会话</strong>管任务性遗忘。重活、脏活、会产生大量中间输出的活，都在一次性上下文里做，只把结论交回来。主控从头到尾没见过那几十个文件的内容，也就不需要在后面每一轮为它们付费。</p>
+
+  <h3>6.2 为什么宁可写下来</h3>
+  <p>因为“留在对话里”是一种假保存。对话会被压缩、会被截断、会被下一次交接覆盖，而且用户看不见它什么时候消失。写进文件或 handoff 的结论是可指认的：在哪、什么时候写的、依据是什么。需要时能重读，冲突时能对照。</p>
+  <p>这也是我对“记忆”和“上下文”的分工：上下文负责当前推理，记忆负责跨会话事实，文件负责可复查的证据。三者不互相替代。把证据塞进上下文，会挤掉判断；把上下文当记忆，会在压缩后失真；把记忆当证据，会拿旧快照当现状。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 11 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p12">
+  <h3>6.3 历史放在磁盘上</h3>
+  <p>原始文件、命令输出、生成的报告、验证截图，都落盘。模型不需要记住全文，只需要记住“它在哪、大概是什么”。需要细节时重读，读到的是原始版本，不是被摘要过的二手结论。交付时把路径集中给出，等于给这段历史建了一个索引：用户能回看，我也能回查。</p>
+  <p>这条做法有一个前提：路径必须真实、稳定、可访问。所以我倾向于把最终产物放在一个明确的工作目录，中间脚本和缓存放在工作区外；交付时给绝对路径，而不是“刚才那个文件”。路径是契约的一部分，不是附注。</p>
+
+  <h3>6.4 代价与失效模式</h3>
+  <p>压缩一定会丢细节，而且丢的时候用户没有感知。合理的做法是显式说一句“较早的细节已归档，需要的话我重新查”，而不是让用户自己发现“怎么又忘了”。交接也一样：handoff 写得含糊，新窗口就会断片；写得过长，又变成把旧上下文整段搬过去，失去换窗口的意义。</p>
+  <p>重读要花时间和 token，这是显性成本；相比之下，不重读、靠印象回答的代价是隐性且更大的。我的取舍是：涉及具体路径、数字、承诺时，一律重读；只有通用判断才凭已有结论。</p>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它 router 白天不主动裁剪，靠 256k / 320k 的被动折叠兜底；跨天衔接依赖“昨夜整理成功”这一个 marker，失败就继续用旧上下文，而且折叠与失败都不对用户可见。历史其实都在 transcript 里，但要不要去读，取决于模型那一轮是否想起来。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 12 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 7 章 ================= -->
+<section class="page" id="p13">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 07</div>
+    <h2 id="ch7">派发与回收：子会话的生命周期</h2>
+    <p class="dek">一次派发只有五个节点。节点少，是因为没有后台队列，也没有依赖图；所有调度判断都发生在主控这一层。</p>
+  </header>
+
+  <h3>7.1 五个节点</h3>
+  <p><strong>写任务书</strong>：目标、背景、范围、权限、产物、验证，六项齐全才发。<strong>启动</strong>：子会话拿到的是一个封闭的起始状态，不继承对话。<strong>独立执行</strong>：它在自己的上下文里读文件、跑命令、试错，主控不插手中途。<strong>返回</strong>：一份摘要，加产物绝对路径，加未解决风险。<strong>收口</strong>：我判断结果够不够、要不要续派、要不要追问，然后对用户交付。</p>
+  <p>“回收”不是被动等消息，而是主动验收。我会先看它有没有给出可判定的状态：完成、失败、被阻塞。再看产物路径是否真实存在、结论是否有证据。最后才决定是合并进总答复，还是原路退回让它补。</p>
+
+  <h3>7.2 没有后台队列，也没有 join 图</h3>
+  <p>我的并行是在同一轮里发多个互不依赖的任务，而不是维护一个常驻调度器。需要“等 A 完成再启动 B”时，这个判断发生在两轮之间：A 的结果回到我这里，我看过之后才写 B 的任务书。这样做的代价是复杂流水线要多花一轮；好处是每一步的输入都是被检查过的，不会出现 B 拿着 A 的错误结论一路跑到底。</p>
+  <p>没有依赖图也意味着没有自动重试链。失败就是失败，回到我这里，由我决定重派、换方案还是放弃。这个决定必须有人做，而目前最合适的决策者是有完整上下文的主控，不是调度器。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 13 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p14">
+  <h3>7.3 “复用”是重新交付状态</h3>
+  <p>子会话是无状态的，所以严格说没有“它还记着”这回事。我所谓复用，是把已经确认的结论、产物路径、未完成事项重新写进任务书，交给同一个执行者继续。它能省的是重新探索的成本，不是重新陈述的成本。</p>
+  <p>判断复用还是新起，仍然回到交付物：同一份报告的改稿、同一个 bug 的补证、同一个结论的验证，续；目标无关、另一个产物、另一个工作目录、原任务已清理，新起。跨任务复用最危险的地方不是效率，而是把上一个任务的假设带进新任务，而这种污染通常要到结果出来才被发现。</p>
+
+  <h3>7.4 代价清单</h3>
+  <p>不能嵌套派发：子会话不能再开子会话，复杂任务必须由我一次分解到位，分解错了只能重来。子会话之间不能对话：两个任务需要交换中间结论时，我是唯一的搬运工。并行写同一目录要我先分目录：否则两个任务会互相覆盖，而它们各自都认为自己是成功的。最后，子会话的“完成”不等于“可用”，验收责任始终在主控。</p>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它有 <code>send_message_to_session</code> 和 checkpoint，可以续同一个 <code>task_id</code>，这一点比我强；但它没有分叉，worker 之间不能通信，会话列表也不显示任务归属哪个会话，复用很容易把别的会话的背景带进来。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 14 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 8 章 ================= -->
+<section class="page" id="p15">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 08</div>
+    <h2 id="ch8">产物的交付口径</h2>
+    <p class="dek">聊天是索引，文件是载体。我的规矩是：正文只说结论，路径和链接集中给，长内容一律落盘。</p>
+  </header>
+
+  <h3>8.1 把“说”和“给”分开</h3>
+  <p>一条回复承担两件事：告诉用户结论，以及把产物交到用户手上。这两件事混在一起，就会出现“消息很长、文件找不到”的结果。我的做法是拆开：正文用几句话讲清楚做了什么、结论是什么、还有什么没解决；文件、链接、路径放在末尾集中给，一项一行。</p>
+  <p>长内容不塞进消息。报告、表格、图片、导出的数据，全部落盘，消息里只留一句“完整内容在这里”加一个可点击链接。这样做不是为了好看，而是为了让结论可读、产物可用：用户不需要在几十条消息里翻附件，也能把文件直接转给别人。</p>
+
+  <h3>8.2 链接也是契约</h3>
+  <p>我的交付链接分两种：文档、报告、图片、导出数据这类最终产物，用 <code>computer://</code> 加绝对路径，点开就能看；源码、配置、工作区里的现有文件，用 <code>file:///</code> 加绝对路径。两种都必须是绝对路径，不写“刚才那个文件”，也不依赖当前目录。</p>
+  <p>中间脚本、草稿、测试文件、缓存，默认不放在交付目录里。它们是我的工作痕迹，不是用户的产物；混在一起会让“哪个是最终版”变得含糊。最终产物放主工作目录，交付时给路径，这条规则同时也约束我自己：不能一边说“报告已生成”，一边把文件留在临时目录。</p>
+
+  <h3>8.3 为什么值得多这一步</h3>
+  <p>因为交付物是要被使用的。可点开、可打印、可转交，才算真正交到用户手上；只在消息里贴一段文字，用户还得自己复制、自己存、自己命名。路径集中给出还有一个副作用：失败时非常明确——文件不存在就是不存在，链接打不开就是打不开，不会出现“看起来发了，其实只是路径”。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 15 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p16">
+  <h3>8.4 代价与常见失效</h3>
+  <p>多一步落盘，就多一次可能失败的动作；路径必须真实存在，链接坏了比没有链接更糟，所以交付前要验证。跨机器、跨沙箱时，绝对路径可能对用户不可达，这时要说明“文件在这台机器的这个位置”，而不是假装链接可用。</p>
+  <p>另一个代价是前置判断：我得在动手前就想清楚交付形态——是报告、表格、图片，还是一段代码。形态选错，后面再改成本很高；而“先做再说”往往产出的是聊天记录，不是产物。</p>
+
+  <div class="tradeoff">
+    <div>
+      <h4>好处</h4>
+      <ul>
+        <li>结论与证据分层：消息可读，文件可查。</li>
+        <li>产物可复用、可转交、可打印。</li>
+        <li>失败可判定：路径在不在，一试便知。</li>
+      </ul>
+    </div>
+    <div>
+      <h4>代价</h4>
+      <ul>
+        <li>多一次写盘与路径校验。</li>
+        <li>交付形态要提前决定，改起来贵。</li>
+        <li>跨环境时绝对路径可能不可达，需要额外说明。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它只有 <code>ReplyUser</code> 一个出口，附件失败时降级成“把路径当文本发出去”，没有“什么情况该给文件、给什么形态”的产品规则；实测还出现过一轮连发 21 条正文的情况，说明“结论”和“过程”没有分层。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 16 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 9 章 ================= -->
+<section class="page" id="p17">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 09</div>
+    <h2 id="ch9">权限与确认：可绕过与不可绕过</h2>
+    <p class="dek">确认如果由模型自己完成，就等于没有确认。我的做法是把闸门放在模型之外，让它执行，不让它签字。</p>
+  </header>
+
+  <h3>9.1 权限不由模型决定</h3>
+  <p>工具调用在用户选择的权限模式与运行环境里执行。能写哪些目录、能不能联网、哪些命令必须批准，这些边界由外部定义，不由我在当轮判断。需要越界时，要么触发用户批准，要么被直接拒绝；我不能给自己发一张通行证。</p>
+  <p>这条设计的核心不是“防模型使坏”，而是“防模型误判”。模型完全可能在真诚地以为用户同意时执行一个不可逆动作；如果确认权在模型手里，这种误判没有任何外部环节能拦住。把确认放在边界上，误判最多变成一次被拒绝的调用。</p>
+
+  <h3>9.2 确认与执行分离</h3>
+  <p>需要打断的问题就问，而且答案回填给同一个执行者，不换上下文、不换任务。拒绝也要结构化：哪条规则命中、为什么拒绝、有没有替代路径。这样用户看到的是“为什么没做”，而不是一句含糊的“操作失败”。</p>
+  <p>审计同样在系统侧：谁批准、什么时候批准、批准的是哪次调用，由执行环境记录，不靠模型事后回忆。模型可以解释自己的意图，但不能成为唯一的证据来源。</p>
+
+  <h3>9.3 不可绕过的边界长什么样</h3>
+  <p>不是“提示词里写了不许”，而是“即使提示词被忽略也做不到”。文件写入有路径守卫，越界直接失败；破坏性命令有规则层，命中就拒绝或要求批准；沙箱之外的访问需要显式放行。这些约束在模型看不到的地方生效，所以模型的诚实程度不影响结果。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 17 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p18">
+  <h3>9.4 代价：摩擦是真实成本</h3>
+  <p>外部确认一定会带来摩擦。频繁打断会让长任务变得难用；沙箱外的合理操作要多一步；用户还必须理解权限模式，否则会把“被拒绝”误解为“能力不足”。权限太紧，正常任务做不动；太松，等于没有闸门。这是一个需要持续调的分寸，不存在一次配置好就永远正确。</p>
+  <p>还有一个保守之处：当用户没有明说、但意图看起来很明显时，我仍然不会自行放行不可逆操作。这会显得“不够机灵”，但不可逆动作的错误代价不对称——多做一步确认的成本，远低于一次无法撤销的误操作。</p>
+
+  <div class="tradeoff">
+    <div>
+      <h4>好处</h4>
+      <ul>
+        <li>模型误判不会直接变成不可逆事故。</li>
+        <li>审批痕迹在系统侧，可审计、可追责。</li>
+        <li>提示词被绕过时，边界仍然生效。</li>
+      </ul>
+    </div>
+    <div>
+      <h4>代价</h4>
+      <ul>
+        <li>交互摩擦增加，长任务容易被切断。</li>
+        <li>用户需要理解权限模式与沙箱范围。</li>
+        <li>“明显该做”的事也要多一步，显得笨。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它的 <code>confirmed</code> 由模型自己填，审批表在库里但业务从未调用，等于模型可以给自己签字；默认写根内的写删不询问，Shell 删除还不进回收站，CUA 的发送、支付、删除只有提示词约定。这不是模型不守规矩，而是规矩没有执行者。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 18 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 10 章 ================= -->
+<section class="page" id="p19">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 10</div>
+    <h2 id="ch10">失败如何暴露</h2>
+    <p class="dek">最不能接受的失败不是“做错了”，而是“账面成功、实际没做”。前者可以修，后者会让所有“看起来正常”都失去可信度。</p>
+  </header>
+
+  <h3>10.1 失败必须是可判定的状态</h3>
+  <p>工具失败原样返回：退出码、错误输出、失败原因。我读这些信息，然后决定换路径、降级还是报告，不把“命令跑完了”当成“任务完成了”。子会话返回的也必须是可判定状态——完成、失败、被阻塞，而不是一段语气积极的总结。</p>
+  <p>这条看似基础，但它约束了整个链路：只要有一层把失败翻译成“已完成”，后面所有层都会在错误的前提上继续工作。用户最后收到的可能是一份格式完整、内容空洞的产物，而系统里没有任何一处标记它失败过。</p>
+
+  <h3>10.2 三层暴露，缺一不可</h3>
+  <p><strong>工具层</strong>暴露原因：哪条命令、什么错误、能不能重试。<strong>任务层</strong>暴露状态：子会话是完成、失败还是被阻塞，失败时停在哪个安全点。<strong>用户层</strong>暴露影响：这件事有没有做成、影响了什么、下一步有哪些选择。三层里任何一层把信息吞掉，用户就只能靠猜。</p>
+  <p>我会尽量把“坏消息”说完整：没做到什么、为什么、已经排除了哪些可能、建议怎么走。报失败比报成功难听，但模糊的“应该可以”会在下一轮变成更大的失败。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 19 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p20">
+  <h3>10.3 我刻意不做的三件事</h3>
+  <p><strong>不静默重试到用户以为在处理。</strong> 重试可以有，但必须让用户知道“正在重试”或“已经失败”，否则沉默会被误读成进展。<strong>不把内部占位话当回复。</strong> “等结果回来一并给你”是写给自己看的，不是交付；没有真正发出，就等于没回。<strong>不用模糊措辞掩盖失败。</strong> “基本完成”“应该没问题”这类说法，在结果可验证时只会加速信任流失。</p>
+
+  <h3>10.4 代价与我的弱项</h3>
+  <p>报失败会消耗信任，尤其是在用户只想听结论的时候；频繁报错还会让交互变得疲惫。所以暴露也要有层次：影响结论的失败必须说，可自动恢复的小故障可以合并成一句状态。但这个分寸不能成为隐瞒的借口。</p>
+  <p>我也有覆盖不到的地方：我能确认工具返回了什么，却不能总是确认“用户真的收到了”。端到端的送达回执，在我这一侧同样不是强项。这一点上我不比它好多少，只是我不会把“已发送”记成“已送达”。</p>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它会静默丢消息，而账面上仍记成功：实测 3 个真实用户轮零发送，其中 2 次模型自认为已经回复；worker 发布失败时进程以退出码 3 结束，router 根本收不到。这是“看起来正常”变成不可信的典型形态。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 20 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 11 章 ================= -->
+<section class="page" id="p21">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 11</div>
+    <h2 id="ch11">成本账本与主动打扰</h2>
+    <p class="dek">成本我靠结构省，不靠账单省；主动性我靠回合制克制，不靠巡检勤奋。两条都不完美，但代价是可解释的。</p>
+  </header>
+
+  <h3>11.1 成本：结构省，账面不省</h3>
+  <p>我不给用户逐轮账单，也不展示 token 明细。成本控制靠的是结构：大输出放进子会话、文件按需读、记忆按需检索、上下文到顶自动压缩。这些动作的共同点是让“单轮需要携带的东西”变少，而不是让“单轮跑得更便宜”。</p>
+  <p>好处是用户不需要理解计费单位，成本随任务复杂度增长，而不是随对话长度无限放大；代价是我回答不了“这一轮花了多少”“为什么这次这么贵”。这是我的弱项，不掩饰。</p>
+  <p>但我认为补法不是新增一套账本。多数系统其实已经记了 usage，只是没暴露；把已有的数字摆到用户能看见的地方，比再造一套计量体系省事得多。这一条对它尤其成立——它已经记了，只是没给用户看。</p>
+
+  <h3>11.2 主动打扰：我是回合制的</h3>
+  <p>我不会主动发起会话。所有工作都由一个用户回合触发；定时能力需要显式登记，由外部按时间触发，不是我自己常驻巡检、到点找人说话。这个设计的直接好处是不打扰：没有“它突然想跟你说点什么”的时刻。</p>
+  <p>代价同样直接：我不会主动跟进未完成的事，也不会在发现异常时主动提醒。用户不追问，很多事就停在那里。主动性是它比我强的地方——它有到点推送、有卡住巡检；但它的问题在投递：结果要先回主控再转一手，任务没绑定会话时只能推给最后说话的人。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 21 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p22">
+  <h3>11.3 身份：一个会话，一个用户</h3>
+  <p>我的多人方案是“不假装支持多人”：一个会话对应一个用户，隔离靠会话边界，不靠记忆里写一条“只私聊”的规则。用户画像可以跨会话，但它是关于同一个人的稳定事实，不是多个人的共享档案。</p>
+  <p>这样做的好处是隐私边界清楚：我不需要判断“现在说话的是 A 还是 B”，因为会话已经回答了。代价是同一用户跨会话要重新建立部分背景；如果真有多人共用同一个会话，设计上就没有解，只能靠外部约束。</p>
+
+  <div class="tradeoff">
+    <div>
+      <h4>好处</h4>
+      <ul>
+        <li>成本随任务复杂度增长，不随闲聊长度膨胀。</li>
+        <li>不主动打扰，没有“突然插话”的时刻。</li>
+        <li>身份靠会话确定，不需要猜说话人。</li>
+      </ul>
+    </div>
+    <div>
+      <h4>代价</h4>
+      <ul>
+        <li>没有逐轮账单，回答不了“这轮多少钱”。</li>
+        <li>不会主动跟进，用户不追问就停住。</li>
+        <li>跨会话连续性依赖显式记忆搬运。</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="contrast">
+    <span class="label">对照 · 它这边</span>
+    它其实记了 usage，只是没暴露给用户，worker 的用量也不回传；定时与巡检比我从容，但 <code>dispatch=worker</code> 的结果要 router 再转一手，80/206 个任务没有 <code>chat_id</code>；记忆是全局一份，两个人就会串。抽样 5 天里，平均每个用户提问轮约 100 万输入 token，成本主要来自每轮重发完整上下文。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 22 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 12 章 ================= -->
+<section class="page tight" id="p23">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 12</div>
+    <h2 id="ch12">如果只改三件事</h2>
+    <p class="dek">按“发生一次是否可补救”排序。前两件修契约，第三件修闸门；记忆排在第四，因为它的通路已经通了，问题在结构。</p>
+  </header>
+
+  <h3>第一件：会话与身份进契约</h3>
+  <p><strong>做什么。</strong> 输入侧，每条用户消息带上会话 id、会话类型、发送者；输出侧，<code>ReplyUser</code> 显式接收目标会话，不再读全局“最后一个”。定时任务绑定创建会话；群聊只在被 @ 或被点名时响应。</p>
+  <p><strong>为什么。</strong> 这一处同时修好串台、私聊进群、定时与网页推错人三类问题，改动集中在输入摘要与回复契约上。<strong>验收信号：</strong>两个会话同时发消息，各自收到自己的回复；新建的提醒推到创建它的会话；群里未被点名时不自动接话。</p>
+
+  <h3>第二件：回复的送达闭环</h3>
+  <p><strong>做什么。</strong> 每轮结束检查“每条用户消息是否有着落”：发了回执、发了结果，或者明确说明这次没处理及原因。没有 <code>ReplyUser</code> 的轮次必须可见；模型内部生成的“等结果回来一并给你”不能算回复；重放后限制单轮回复条数。</p>
+  <p><strong>为什么。</strong> 实测已经出现“模型自认为回复了、用户什么也没收到”。这是信任问题，修复成本却很低。<strong>验收信号：</strong>零发送轮降为 0；用户能区分“在处理”“已失败”“被忽略”。</p>
+
+  <h3>第三件：确认外部化</h3>
+  <p><strong>做什么。</strong> <code>confirmed</code> 不再由模型填写；不可逆操作生成待确认项，用户在会话里批准后才执行；审批记录落库，包含谁、何时、批准了哪次调用。</p>
+  <p><strong>为什么。</strong> 模型自证等于没有确认，而不可逆操作的错误无法事后补救。<strong>验收信号：</strong>模型在无用户批准时无法执行受控操作；每一次确认都能追溯到人、时间和具体动作。</p>
+
+  <div class="callout">
+    <span class="ct">第四件，但不是现在</span>
+    来源报告原第 1 条建议“把记忆闭环修到真能跑”。实测显示它当晚已经跑了：12-08 凌晨已写入各记忆页，04:06 日志记录“夜间折叠已应用”。真正的问题不是通路，而是注入结构——index 该只做索引、事实下沉主题页、注入设体积上限。这条属于慢性损耗，排第四。
+  </div>
+
+  <p class="small muted">顺序理由：前两件是契约，收益立刻；第三件是安全阀；记忆结构是慢性损耗，排第四。</p>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 23 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 第 13 章 ================= -->
+<section class="page" id="p24">
+  <header class="chapter-head">
+    <div class="kicker">Chapter 13 · Appendix</div>
+    <h2 id="ch13">附：证据索引</h2>
+    <p class="dek">正文里省略的文件与行号集中在这里。标注：<span class="tag">代码</span> 可直接在行号处核对；<span class="tag">实测</span> 来自本机运行数据；<span class="tag">推断</span> 未运行时验证。</p>
+  </header>
+
+  <h3>A. 会话与输入</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>固定单线程 <code>router:main</code>，所有入口共用</td><td><span class="ref">config.py:130 · main_router.py:638-646</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>digest 只渲染“用户(hh:mm:ss)：正文”</td><td><span class="ref">bus/envelope.py:146-150</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>入队时已有 <code>chat_id</code> / <code>sender_id</code>，渲染时丢弃</td><td><span class="ref">main_gateway.py:590-612</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>回复目标取本批最后一个带 <code>chat_id</code> 的事件</td><td><span class="ref">main_router.py:115-127 · 620-632</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td><code>ReplyUser</code> 没有会话参数，只读全局值</td><td><span class="ref">tools/reply.py:128-144</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>网页端取 <code>last_chat_id</code> 作为发送目标</td><td><span class="ref">ui/web/src/Overview.tsx:123 · protocol_adapter.py:662-677</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>网页消息镜像到飞书会话</td><td><span class="ref">protocol_adapter.py:690-717</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>群聊无 @ 门槛，清洗后非空即入队</td><td><span class="ref">channel/feishu.py:177-208</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>B. 派发与复用</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>“自己做还是派 worker”只有提示词，无代码阈值</td><td><span class="ref">agents/prompt.py:47-51 · agents/router/graph.py:36-56</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>复用规则写得很细，但列表不带任务归属</td><td><span class="ref">agents/prompt.py:63-65 · tools/sessions.py:280-292</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td><code>create_session</code> 只返回 accepted，不返回结果</td><td><span class="ref">tools/sessions.py:271-277</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>并行派活无目录隔离，只靠提示词约定</td><td><span class="ref">agents/task_kinds.py:139-145 · tools/sessions.py:228-234</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>169/206 个任务的 cwd 落在同一个 <code>workspace_root</code></td><td><span class="ref">task.json 实测</span></td><td><span class="tag">实测</span></td></tr>
+      <tr><td>进程消失/15 分钟无心跳才提醒，且不自动重派</td><td><span class="ref">config.py:196-199 · main_gateway.py:852-935</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table> 
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 24 页 / 共 28 页</span></div>
+</section>
+
+<!-- ================= 附录续 ================= -->
+<section class="page" id="p25">
+  <h3>C. 记忆</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>清晨只注入 handoff + <code>index.md</code> + 最新一份 threads</td><td><span class="ref">main_router.py:499-590 · agents/context_budget.py:256-279</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>28 个 wiki 事实页完全不在注入层</td><td><span class="ref">memory/wiki 目录实测</span></td><td><span class="tag">实测</span></td></tr>
+      <tr><td>threads 16 天从 6.4KB 涨到 62KB，index 16.6KB</td><td><span class="ref">threads/ 与 index.md 实测</span></td><td><span class="tag">实测</span></td></tr>
+      <tr><td>约定 index 只做索引、不带具体数字，但未被强制</td><td><span class="ref">agents/prompt.py:216-223</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>白天 router 只允许写 <code>notes/</code></td><td><span class="ref">agents/prompt.py:100-104</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>夜间“以新覆旧、保留出处、注明修正日期”</td><td><span class="ref">agents/prompt.py:208 · 229</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>整理失败只写 warning，不阻断启动、不通知用户</td><td><span class="ref">main_router.py:518-531 · 589-590</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>单 memory 目录，无 user / chat 命名空间</td><td><span class="ref">memory/layout.py:37-54</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>记忆区位于 <code>DATA_DIR</code> 下</td><td><span class="ref">.env:16-20 · config.py:112-119</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>D. 上下文</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>router soft 256k / hard 320k</td><td><span class="ref">config.py:181-187</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>保留最近 8 条 / 40k，窗口内单条 ToolMessage ≤4000 字</td><td><span class="ref">config.py:181-187 · agents/middleware.py:167-270</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>每次折叠写 <code>context-boundaries.jsonl</code></td><td><span class="ref">agents/middleware.py:193-224</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>router 主动 <code>new_context</code> 已删除</td><td><span class="ref">agents/router/graph.py:57 · agents/context_budget.py:1-5</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>worker 默认 300k / memory 500k，85% 触发、60% 收口，三级压缩</td><td><span class="ref">config.py:156-179 · agents/compact.py:203-397</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 25 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p26">
+  <h3>E. 交付</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td><code>ReplyUser</code> 是唯一用户出口，只写 outbox，不直连渠道</td><td><span class="ref">tools/reply.py:43-210</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td><code>products</code> 只接受绝对路径或 http(s) URL，且必须存在</td><td><span class="ref">tools/reply.py:82-108</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>附件发送失败降级为“把路径当文本发出去”</td><td><span class="ref">main_gateway.py:163-177</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>图片上限 10 MiB，其它文件 25 MiB</td><td><span class="ref">config.py:71-76</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>单条按 4000 字切分，只有第一段带引用</td><td><span class="ref">channel/feishu.py:75-103 · 339-374</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>空结果写内部占位话，失败状态不进摘要</td><td><span class="ref">worker_runner.py:108-111 · bus/envelope.py:151-159</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>F. 权限</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>需要确认的规则只看调用方传入的 <code>confirmed=true</code></td><td><span class="ref">tools/shell.py:500 · 719-767</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td><code>pending_approvals</code> / <code>approval_log</code> 表与 Store 方法存在，业务从未调用</td><td><span class="ref">store/sqlite.py:130-138 · 723-780</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>未配置 <code>TOOL_ROOT</code> 时，<code>tool_root</code> 回落到 <code>workspace_root</code></td><td><span class="ref">config.py:237-242</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>写根内的写入/删除不需要确认，只有系统目录与源码硬拒绝</td><td><span class="ref">tools/rules.py:812-840</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td><code>DeleteFile</code> 走回收站，<code>Shell Remove-Item</code> 是永久删除</td><td><span class="ref">tools/fs.py:657-689</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>CUA 的删除、提交、支付、发送只有提示词约定，无代码闸门</td><td><span class="ref">agents/prompt.py:304-306</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>worker 的 <code>SendMessage(kind=ask)</code> 投递后立即返回，不等待回答</td><td><span class="ref">tools/worker_messages.py:35-70</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 26 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p27">
+  <h3>G. 失败与恢复</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>一轮没有 <code>ReplyUser</code> 只记一条 warning</td><td><span class="ref">main_router.py:836-837</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>3 个真实用户轮零发送，其中 2 次模型已生成内部回复话术</td><td><span class="ref">turns-2026-12-02 / 12-08 实测</span></td><td><span class="tag">实测</span></td></tr>
+      <tr><td>router 异常时事件留 PEL 重放；连续失败 5 次冷却 5 分钟</td><td><span class="ref">main_router.py:842-844 · main_gateway.py:397-424</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>worker 结果发布失败只记日志并退出码 3，router 收不到</td><td><span class="ref">worker_runner.py:236-294</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>无 Postgres 时静默降级为“上下文不跨轮保留”</td><td><span class="ref">main_router.py:767-770 · worker_runner.py:241-256</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>正文已发、附件失败时删幂等键，整条重试可能重复正文</td><td><span class="ref">main_gateway.py:179-182</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>同一 <code>message_id</code> 在 turns 里成对出现</td><td><span class="ref">turns 12-07 / 12-08 实测</span></td><td><span class="tag">实测</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>H. 主动性与成本</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">事实</th><th style="width:46%">出处</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td><code>dispatch=worker</code> 的结果只回 router，仍需手动转发</td><td><span class="ref">main_gateway.py:754-791</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td><code>schedules</code> 表无 <code>chat_id</code>；<code>Schedule</code> 没有 update</td><td><span class="ref">store/sqlite.py:107-118 · tools/schedule.py:75-103</span></td><td><span class="tag">代码</span></td></tr>
+      <tr><td>80/206 个任务的 <code>chat_id</code> 为空</td><td><span class="ref">task.json 实测</span></td><td><span class="tag">实测</span></td></tr>
+      <tr><td>active 定时：08:00 / 08:30 / 09:00 / 14:30 / 21:00，外加 04:00 记忆整理</td><td><span class="ref">schedules 表实测</span></td><td><span class="tag">实测</span></td></tr>
+      <tr><td>usage 有逐轮明细，无汇总；worker 用量不回传</td><td><span class="ref">main_router.py:379-399 · worker_runner.py:124-151</span></td><td><span class="tag">代码</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>I. 实测数值</h3>
+  <table class="grid">
+    <thead><tr><th style="width:42%">数值</th><th style="width:46%">口径</th><th style="width:12%">分级</th></tr></thead>
+    <tbody>
+      <tr><td>130 个 router 轮 / 55 个用户提问轮</td><td>抽样 12-02、12-05～08 的 turns</td><td><span class="tag">实测</span></td></tr>
+      <tr><td>输入 5613 万 token，其中 5135 万命中缓存</td><td>同上，累计值</td><td><span class="tag">实测</span></td></tr>
+      <tr><td>平均每个用户提问轮约 100 万输入 token</td><td>同上，均值</td><td><span class="tag">实测</span></td></tr>
+      <tr><td>单轮发出 21 条不同正文</td><td>12-02 21:00 的 worker 完成轮</td><td><span class="tag">实测</span></td></tr>
+    </tbody>
+  </table>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 27 页 / 共 28 页</span></div>
+</section>
+
+<section class="page" id="p28">
+  <h3>J. 一处推断的修正（含反证）</h3>
+  <p><strong>原推断。</strong> 来源报告认为：记忆区位于 <code>DATA_DIR</code>，而 <code>TOOL_ROOT</code> / <code>WORKSPACE_ROOT</code> 未配置，<code>tool_root</code> 会回落到 <code>C:\Users\34897\assistant-workspace</code>；因此 router 写 notes、memory worker 读写 memory、router 读 index 都会被路径守卫判为 <code>path_outside_workspace</code>。报告同时推断：仓库里没有启动时 seed 04:00 整理任务的调用，新部署不会自动跑。</p>
+
+  <p><strong>反证（2026-12-08 实测）。</strong></p>
+  <p>一、<code>memory/index.md</code> 16622 字节，最后写入 04:05:43；<code>threads/threads-2026-12-08.md</code> 62082 字节，04:05:19；<code>journal/2026-12-08.md</code> 3807 字节，04:06:30；<code>wiki/</code> 下多个页面在 04:06 前后更新。</p>
+  <p>二、<code>last-consolidation.json</code> 为 <code>v=2</code>、<code>status=done</code>、<code>consolidated_day=2026-12-07</code>，<code>pages_touched</code> 列出 9 个页面，<code>finished_at</code> 为 <code>2026-12-08T04:00:00+08:00</code>。</p>
+  <p>三、<code>router-2026-12-08.log</code> 第 2 行：<code>04:06:51,535 INFO [router] 夜间折叠已应用：day=2026-12-07 删 130 条（回吸 0）、保留 0 条、注入 index=16474B threads=3 份</code>。</p>
+
+  <p><strong>裁决。</strong> 该条降级为“推断未证实”：当晚整理与清晨注入确实发生了，不能再说“记忆闭环在当前配置下根本走不通”。</p>
+  <p>仍然成立的疑点有两处：仓库静态配置里确实没有 <code>TOOL_ROOT</code>，也确实没有启动时 seed 04:00 调度的调用。所以“新部署是否自动具备这条链路”仍未得到验证。可能的解释是运行环境另有配置，或 memory worker 通过 Shell 绕过了 fs 写根；本次没有运行库访问权限，无法进一步确认。</p>
+  <p>对结论的影响：第 12 章原来源报告的第 1 条建议从“修闭环”改为“改注入结构”。通路问题不成立，结构问题仍然成立——注入只带 index 与一份 threads、28 个事实页不在上下文里、index 夹带具体事实，这些都有代码与目录实测支持。</p>
+
+  <div class="callout">
+    <span class="ct">本次未做</span>
+    未启动 router / gateway，未发送任何消息，未执行记忆整理，未查询运行中的 SQLite / Redis / Postgres。除特别标注“实测”的条目外，运行期行为均未在本次重新验证。
+  </div>
+
+  <div class="page-footer"><span>trae 宝比对报告 · 2026-12-08</span><span>第 28 页 / 共 28 页</span></div>
+</section>
+
+</body>
+</html>

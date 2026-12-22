@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ClipboardEvent as ReactClipboardEvent,
   DragEvent as ReactDragEvent,
@@ -243,14 +243,22 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [attachError, setAttachError] = useState("");
-  const [previews, setPreviews] = useState<string[]>([]);
-  const [activePreview, setActivePreview] = useState<string | null>(null);
-  const preview = activePreview;
+  const [panelRefs, setPanelRefs] = useState<string[]>([]);
+  const [activeRef, setActiveRef] = useState<string | null>(null);
+  const preview = activeRef;
   const [previewRatio, setPreviewRatio] = useState(0.5);
   const [quoteComments, setQuoteComments] = useState<QuoteComment[]>([]);
-  const [selComment, setSelComment] = useState<{ quote: string; left: number; top: number } | null>(null);
+  const [selComment, setSelComment] = useState<
+    { quote: string; left: number; top: number; source?: QuoteSource } | null
+  >(null);
   const [selText, setSelText] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [flashKey, setFlashKey] = useState<string | null>(null);
+  const [backKey, setBackKey] = useState<string | null>(null);
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionItem[]>([]);
+  const flashTimer = useRef<number | null>(null);
+  const backTimer = useRef<number | null>(null);
   const chatBodyRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const chatId = status?.router.state.last_chat_id ?? "";
@@ -263,36 +271,32 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 42), 240)}px`;
   }, [draft]);
 
-  function handleSelection() {
+  /**
+   * 选中文字本身不弹任何东西，只留原生选区高亮；在有选区时右键才直接打开评论浮层。
+   * 没有选区、或选区不在消息气泡里，就放行浏览器默认菜单。
+   */
+  function handleContextMenu(e: ReactMouseEvent<HTMLDivElement>) {
     const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) return; // 空白点击不清空已打开的评论框
-    const quote = sel.toString().trim();
-    if (!quote) return;
+    const quote = sel?.toString().replace(/\u00a0/g, " ").trim() ?? "";
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !quote) return;
     const anchor = sel.anchorNode;
     const element = anchor?.nodeType === Node.ELEMENT_NODE
       ? (anchor as Element)
       : anchor?.parentElement;
-    const bubble = element?.closest(".bubble");
-    if (!bubble) {
-      setSelComment(null);
-      return;
-    }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
-    const width = 340;
-    const height = 208;
-    setSelComment({
-      quote: quote.slice(0, 1200),
-      left: Math.min(Math.max(rect.left, 8), window.innerWidth - width - 8),
-      top: rect.bottom + height + 16 < window.innerHeight
-        ? rect.bottom + 8
-        : Math.max(8, rect.top - height - 8),
-    });
+    if (!element?.closest(".bubble")) return;
+    e.preventDefault();
+    setSelComment({ quote: clampQuote(quote), ...popoverPos(sel.getRangeAt(0).getBoundingClientRect()) });
     setSelText("");
   }
 
-  async function copyMessage(key: string, fallback: string, msgEl: Element | null) {
+  /** 助理复制渲染后的正文；用户消息没有 markdown，直接复制原文。 */
+  async function copyMessage(key: string, msg: ChatMsg, msgEl: Element | null) {
     const bubble = msgEl?.querySelector(".bubble") as HTMLElement | null;
-    const plain = (bubble?.innerText ?? fallback).replace(/\u00a0/g, " ").trim();
+    // worker 入口不属于回复正文，复制前先摘掉，否则会把 worker 标题一并粘出去
+    const clone = bubble?.cloneNode(true) as HTMLElement | null;
+    clone?.querySelectorAll("[data-copy-skip]").forEach((node) => node.remove());
+    const raw = msg.role === "assistant" ? clone?.innerText ?? msg.text : msg.text;
+    const plain = raw.replace(/\u00a0/g, " ").trim();
     if (!plain) return;
     try {
       await navigator.clipboard.writeText(plain);
@@ -308,6 +312,46 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     }
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+  }
+
+  /** 只滚聊天面板内部，避免 scrollIntoView 连带滚动外层容器；目标尽量居中。 */
+  function scrollToMsg(key: string) {
+    const body = chatBodyRef.current;
+    if (!body) return;
+    const el = Array.from(body.querySelectorAll<HTMLElement>("[data-msg-key]"))
+      .find((node) => node.dataset.msgKey === key);
+    if (!el) return;
+    const delta = el.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    const top = body.scrollTop + delta - Math.max(0, (body.clientHeight - el.offsetHeight) / 2);
+    body.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  }
+
+  /** 目标消息短暂高亮：先清空再下一帧置位，连点同一条也能重放动画。 */
+  function flashMsg(key: string) {
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    setFlashKey(null);
+    window.requestAnimationFrame(() => {
+      setFlashKey(key);
+      flashTimer.current = window.setTimeout(() => setFlashKey(null), FLASH_MS);
+    });
+  }
+
+  /** 点回复左侧的引用标记：跳到被回应的用户消息，并留一个返回原处的入口。 */
+  function jumpToQuote(targetKey: string, originKey: string) {
+    scrollToMsg(targetKey);
+    flashMsg(targetKey);
+    setBackKey(originKey);
+    if (backTimer.current) window.clearTimeout(backTimer.current);
+    backTimer.current = window.setTimeout(() => setBackKey(null), BACK_HINT_MS);
+  }
+
+  function jumpBack() {
+    const origin = backKey;
+    if (!origin) return;
+    if (backTimer.current) window.clearTimeout(backTimer.current);
+    setBackKey(null);
+    scrollToMsg(origin);
+    flashMsg(origin);
   }
 
   function startResize(e: ReactMouseEvent<HTMLDivElement>) {
@@ -341,6 +385,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         quote: selComment.quote,
         text: selText.trim(),
+        source: selComment.source,
       },
     ]);
     setSelComment(null);
@@ -349,23 +394,39 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     composerRef.current?.focus();
   }
 
+  /** 文件预览里选中文字：打开同一个评论浮层，并把路径/行号一并带进引用。 */
+  function handleFileQuote(item: FileQuote) {
+    setSelComment({
+      quote: clampQuote(item.quote),
+      ...popoverPos(item.rect),
+      source: { path: item.path, startLine: item.startLine, endLine: item.endLine },
+    });
+    setSelText("");
+  }
+
   function removeQuoteComment(id: string) {
     setQuoteComments((prev) => prev.filter((q) => q.id !== id));
+  }
+
+  /** 右侧面板开一个页签：文件路径与 worker 会话 id 共用同一份列表与激活态。 */
+  function openPanel(ref: string) {
+    setPanelRefs((prev) => (prev.includes(ref) ? prev : [...prev, ref]));
+    setActiveRef(ref);
   }
 
   function openFile(path: string) {
     if (/^https?:\/\//i.test(path)) {
       window.open(path, "_blank", "noopener,noreferrer");
     } else {
-      setPreviews((prev) => (prev.includes(path) ? prev : [...prev, path]));
-      setActivePreview(path);
+      openPanel(path);
     }
   }
 
-  function closePreview(path: string) {
-    setPreviews((prev) => {
-      const next = prev.filter((item) => item !== path);
-      setActivePreview((current) => (current === path ? next[next.length - 1] ?? null : current));
+  function closePanel(ref: string) {
+    setSelComment(null);
+    setPanelRefs((prev) => {
+      const next = prev.filter((item) => item !== ref);
+      setActiveRef((current) => (current === ref ? next[next.length - 1] ?? null : current));
       return next;
     });
   }
@@ -504,6 +565,144 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
 
   const chat = useMemo(() => all.map(toChat).filter((m): m is ChatMsg => m !== null), [all]);
 
+  /**
+   * trace_id 关联：回复的 trace 与触发它的用户消息相同（reply_to 是飞书原生引用，不用）。
+   * 同一批多条回复共用一条 trace，都指向这批里最后一条用户消息（与 ReplyUser 的默认引用一致）。
+   */
+  const traceIndex = useMemo(() => {
+    const lastUserOfTrace = new Map<string, ChatMsg>();
+    for (const m of chat) {
+      if (m.role === "user" && m.trace) lastUserOfTrace.set(m.trace, m);
+    }
+    const refOf = new Map<string, ChatMsg>();
+    const repliesOf = new Map<string, string[]>();
+    for (const m of chat) {
+      if (m.role !== "assistant" || !m.trace) continue;
+      const target = lastUserOfTrace.get(m.trace);
+      if (!target) continue;
+      refOf.set(m.key, target);
+      repliesOf.set(target.key, [...(repliesOf.get(target.key) ?? []), m.key]);
+    }
+    return { refOf, repliesOf };
+  }, [chat]);
+
+  /** 悬停某条用户消息时，同时点亮回应它的全部回复。 */
+  const relatedKeys = useMemo(
+    () => new Set(hoverKey ? traceIndex.repliesOf.get(hoverKey) ?? [] : []),
+    [hoverKey, traceIndex],
+  );
+
+  /** 会话快照：worker 入口的标题/状态以 /api/sessions 为准（与 Workers 页同一份数据）。 */
+  const loadSessions = useCallback(() => {
+    client.sessions({ limit: 200 })
+      .then((r) => setSessions(r.items))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => { loadSessions(); }, [loadSessions]);
+
+  // 有新回复落地就再拉一次：派发当轮会话行已入库，不必等 worker 自己回报
+  useEffect(() => {
+    if (chat.length === 0) return;
+    const t = window.setTimeout(loadSessions, 900);
+    return () => window.clearTimeout(t);
+  }, [chat.length, loadSessions]);
+
+  /**
+   * 派发的 worker 按 trace_id 归到触发它的那一轮：回复与 worker 事件共用同一条 trace。
+   * 会话行的 trace 来自 task.json（/api/sessions 的 trace_id）；拿不到（老 adapter、
+   * 或 task.json 缺失）时退回用 worker_result/worker_message/worker_notice 事件认领。
+   */
+  const workersByTrace = useMemo(() => {
+    const fromEvents = new Map<string, WorkerRef & { trace: string }>();
+    for (const e of all) {
+      const p = e.event.payload as Record<string, unknown>;
+      const taskId = String(p.task_id ?? "");
+      if (!taskId) continue;
+      const id = taskId.startsWith("worker:") ? taskId : `worker:${taskId}`;
+      const prev = fromEvents.get(id);
+      fromEvents.set(id, {
+        id,
+        trace: e.event.trace_id,
+        title: String(p.title ?? prev?.title ?? ""),
+        status: String(p.status ?? prev?.status ?? "running"),
+        ts: prev?.ts ?? e.event.ts,
+        resumed: typeof p.resumed === "boolean" ? p.resumed : prev?.resumed,
+      });
+    }
+    const out = new Map<string, WorkerRef[]>();
+    const push = (trace: string, ref: WorkerRef) => {
+      if (!trace) return;
+      out.set(trace, [...(out.get(trace) ?? []), ref]);
+    };
+    const rows = new Map<string, SessionItem>();
+    for (const s of sessions) if (s.id.startsWith("worker:")) rows.set(s.id, s);
+
+    // 1) 会话行自带 trace：最准，派发当轮就能显示
+    const claimed = new Set<string>();
+    for (const [id, s] of rows) {
+      if (!s.trace_id) continue;
+      claimed.add(id);
+      push(s.trace_id, {
+        id,
+        title: s.title || fromEvents.get(id)?.title || shortId(id),
+        status: s.status || "idle",
+        ts: s.created_at || "",
+        resumed: fromEvents.get(id)?.resumed,
+      });
+    }
+    // 2) 没有 trace 的会话行、以及只在事件里出现过的 worker：trace 从 worker 事件拿，
+    //    标题/状态仍优先用会话行（老 adapter 不返回 trace_id 时走这条）
+    for (const [id, ev] of fromEvents) {
+      if (claimed.has(id)) continue;
+      const s = rows.get(id);
+      push(ev.trace, {
+        id,
+        title: s?.title || ev.title || shortId(id),
+        status: s?.status || ev.status,
+        ts: s?.created_at || ev.ts,
+        resumed: ev.resumed,
+      });
+    }
+    for (const list of out.values()) list.sort((a, b) => a.ts.localeCompare(b.ts));
+    return out;
+  }, [all, sessions]);
+
+  /** 右侧页签标题：worker 页签显示会话标题（拿不到时由 FilePreview 退回短 id）。 */
+  const workerTitles = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const s of sessions) {
+      if (s.id.startsWith("worker:") && s.title) map[s.id] = s.title;
+    }
+    return map;
+  }, [sessions]);
+
+  /** 同一 trace 可能有多条回复（派发一次、worker 回报后再补一句）；入口只挂在最后一条上。 */
+  const lastReplyOfTrace = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of chat) {
+      if (m.role === "assistant" && m.trace) map.set(m.trace, m.key);
+    }
+    return map;
+  }, [chat]);
+
+  const workerLive = useMemo(
+    () => [...workersByTrace.values()].some((list) => list.some((w) => LIVE_STATUS.has(w.status))),
+    [workersByTrace],
+  );
+
+  // 只在真的还有 worker 在跑时轮询，跑完就停
+  useEffect(() => {
+    if (!workerLive) return;
+    const t = window.setInterval(loadSessions, 8000);
+    return () => window.clearInterval(t);
+  }, [workerLive, loadSessions]);
+
+  useEffect(() => () => {
+    if (flashTimer.current) window.clearTimeout(flashTimer.current);
+    if (backTimer.current) window.clearTimeout(backTimer.current);
+  }, []);
+
   useEffect(() => {
     // 只滚聊天面板内部，避免 scrollIntoView 连带滚动外层容器
     const el = chatBodyRef.current;
@@ -527,62 +726,67 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
             <div
               className="panel-body"
               ref={chatBodyRef}
-              onMouseUp={handleSelection}
+              onContextMenu={handleContextMenu}
               onScroll={() => setSelComment(null)}
             >
               {chat.length === 0 && <div className="empty">暂无对话记录</div>}
-              {chat.map((m) => (
-                <div className={`chat-msg ${m.role}`} key={m.key} data-msg-key={m.key}>
-                  <div className="meta">
-                    {m.role === "user" ? "用户" : "助理"} · {m.via} · {fmtTime(m.ts)}
-                  </div>
-                  <div className={`bubble ${m.role === "assistant" ? "markdown" : ""}`}>
-                    {m.role === "assistant" ? <MarkdownBody text={m.text} /> : m.text}
-                  </div>
-                  {m.role === "assistant" && (
+              {chat.map((m) => {
+                const quoted = m.role === "assistant" ? traceIndex.refOf.get(m.key) : undefined;
+                const quotedText = quoted ? quoted.text.replace(/\s+/g, " ").trim() : "";
+                return (
+                  <div
+                    className={`chat-msg ${m.role}${flashKey === m.key ? " flash" : ""}${relatedKeys.has(m.key) ? " related" : ""}`}
+                    key={m.key}
+                    data-msg-key={m.key}
+                    onMouseEnter={m.role === "user" ? () => setHoverKey(m.key) : undefined}
+                    onMouseLeave={m.role === "user" ? () => setHoverKey(null) : undefined}
+                  >
+                    <div className="meta">
+                      {m.role === "user" ? "用户" : "助理"} · {m.via} · {fmtTime(m.ts)}
+                    </div>
+                    <div className={`bubble ${m.role === "assistant" ? "markdown" : ""}`}>
+                      {quoted && quotedText && (
+                        <button
+                          type="button"
+                          className="quote-ref"
+                          onClick={() => jumpToQuote(quoted.key, m.key)}
+                        >
+                          <span className="quote-ref-text">{quotedText}</span>
+                        </button>
+                      )}
+                      {m.role === "assistant" && m.trace && lastReplyOfTrace.get(m.trace) === m.key && (
+                        <WorkerRefs workers={workersByTrace.get(m.trace) ?? []} onOpen={openPanel} />
+                      )}
+                      {m.role === "assistant" ? <MarkdownBody text={m.text} /> : m.text}
+                    </div>
                     <div className="msg-actions">
                       <button
                         type="button"
                         className="msg-action-btn"
-                        title={copiedKey === m.key ? "已复制" : "复制回复正文"}
-                        onClick={(e) => void copyMessage(m.key, m.text, e.currentTarget.closest(".chat-msg"))}
+                        aria-label="复制"
+                        title={copiedKey === m.key ? "已复制" : m.role === "assistant" ? "复制回复正文" : "复制这条消息"}
+                        onClick={(e) => void copyMessage(m.key, m, e.currentTarget.closest(".chat-msg"))}
                       >
                         {copiedKey === m.key ? (
-                          <>
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M20 6 9 17l-5-5" />
-                            </svg>
-                            已复制
-                          </>
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M20 6 9 17l-5-5" />
+                          </svg>
                         ) : (
-                          <>
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-                              <rect x="9" y="9" width="11" height="11" rx="2" />
-                              <path d="M5 15V5a2 2 0 0 1 2-2h10" />
-                            </svg>
-                            复制
-                          </>
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <rect x="9" y="9" width="11" height="11" rx="2" />
+                            <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+                          </svg>
                         )}
                       </button>
                     </div>
-                  )}
-                  {m.files.length > 0 && (
-                    <div className="file-list">
-                      {m.files.map((f) =>
-                        fileKind(f) === "image" ? (
-                          <button type="button" className="file-thumb" key={f} title={f} onClick={() => openFile(f)}>
-                            <img src={fileUrl(f)} alt={fileName(f)} />
-                          </button>
-                        ) : (
-                          <button type="button" className="file-chip" key={f} title={f} onClick={() => openFile(f)}>
-                            📄 {fileName(f)}
-                          </button>
-                        ),
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
+                    {m.files.length > 0 && (
+                      <div className="file-list">
+                        {m.files.map((f) => <FileCard key={f.path} file={f} onOpen={openFile} />)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
             {quoteComments.length > 0 && (
               <div className="composer-quotes">
@@ -599,6 +803,11 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                         ×
                       </button>
                     </div>
+                    {q.source && (
+                      <div className="quote-chip-loc" title={q.source.path}>
+                        {fileName(q.source.path)}{locLabel(q.source)}
+                      </div>
+                    )}
                     <div className="quote-chip-source">{q.quote}</div>
                     <div className="quote-chip-text">{q.text}</div>
                   </div>
@@ -664,15 +873,27 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               {uploading ? "正在上传附件…" : "直接粘贴资源管理器里的文件，或粘贴 @D:\\...\\file.md 路径；选中对话文字可直接添加引用评论。"}
             </div>
           </div>
+          {backKey && (
+            <button type="button" className="jump-back" onClick={jumpBack}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 19V5" />
+                <path d="M6 11l6-6 6 6" />
+              </svg>
+              返回原处
+            </button>
+          )}
         </div>
         {preview && (
           <>
             <div className="split-handle" role="separator" aria-orientation="vertical" onMouseDown={startResize} title="左右拖动调整宽度" />
             <FilePreview
-              paths={previews}
+              refs={panelRefs}
               active={preview}
-              onSelect={setActivePreview}
-              onClose={closePreview}
+              workerTitles={workerTitles}
+              onSelect={setActiveRef}
+              onClose={closePanel}
+              onQuote={handleFileQuote}
+              onQuoteClear={() => setSelComment(null)}
             />
           </>
         )}

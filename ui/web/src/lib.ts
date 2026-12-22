@@ -132,25 +132,22 @@ export function fileKind(path: string): "image" | "pdf" | "video" | "audio" | "t
   return "other";
 }
 
-/** 从回复正文里提取被提及的本地文件路径（products/attachments 之外的兜底）。 */
-export function extractFileRefs(text: string): string[] {
-  const found = new Set<string>();
-  const backtick = /`([^`\n]+)`/g;
-  let m: RegExpExecArray | null;
-  while ((m = backtick.exec(text)) !== null) {
-    const raw = m[1].trim();
-    if (raw) found.add(raw);
-  }
-  // Windows 绝对路径；排除中文标点和常见句末符号，避免把「。报告」带进去
-  const winPath = /(?:^|[\s`"'（(])([A-Za-z]:\\[^\s`"'<>|（）()，。；、]+)/g;
-  while ((m = winPath.exec(text)) !== null) {
-    const raw = m[1].replace(/[.,;:]+$/, "");
-    if (raw) found.add(raw);
-  }
-  return [...found].filter((p) => {
-    if (/^https?:\/\//i.test(p)) return false;
-    return fileExt(p) !== "" && (PREVIEW_TEXT_EXT.has(fileExt(p)) || PREVIEW_IMAGE_EXT.has(fileExt(p)) || fileExt(p) === "pdf");
-  });
+/**
+ * 把长路径压成一行展示：保留盘符（或域名）与文件名，中间收成 `…`。
+ * 例：`D:\personal_agent\reports\weekly.html` → `D:\…\weekly.html`。
+ */
+export function compactPath(path: string, max = 34): string {
+  if (path.length <= max) return path;
+  const base = fileName(path);
+  const isWin = /^[A-Za-z]:[\\/]/.test(path);
+  const isUrl = /^https?:\/\//i.test(path);
+  const prefix = isWin
+    ? path.slice(0, 3)
+    : isUrl
+      ? `${/^https?:\/\/[^/?#]+/i.exec(path)?.[0] ?? ""}/`
+      : path.startsWith("/") ? "/" : "";
+  const sep = isWin ? "\\" : isUrl || prefix === "/" ? "/" : "";
+  return `${prefix}…${sep}${base}`;
 }
 
 export const EVENT_TYPE_LABEL: Record<string, string> = {

@@ -6,25 +6,72 @@ import type {
 } from "react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import type { StatusSnapshot, StreamEvent } from "@personal-assistant/client";
-import { client, extractFileRefs, fileName, fileKind, fileUrl, fmtTime, userText } from "./lib.js";
-import FilePreview from "./FilePreview.js";
+import type { SessionItem, StatusSnapshot, StreamEvent } from "@personal-assistant/client";
+import { client, compactPath, fileName, fmtTime, SESSION_STATUS_LABEL, shortId, userText } from "./lib.js";
+import FilePreview, { type FileQuote } from "./FilePreview.js";
 
-interface ChatMsg { key: string; role: "user" | "assistant"; text: string; ts: string; via: string; files: string[] }
+interface ChatFile { path: string; origin: "product" | "attachment" }
+interface ChatMsg {
+  key: string;
+  role: "user" | "assistant";
+  text: string;
+  ts: string;
+  via: string;
+  trace: string;
+  files: ChatFile[];
+}
 
-interface QuoteComment { id: string; quote: string; text: string }
+interface QuoteSource { path: string; startLine?: number; endLine?: number }
+interface QuoteComment { id: string; quote: string; text: string; source?: QuoteSource }
 interface ChatAttachment { id: string; name: string; path: string; source: "upload" | "local"; size?: number }
 
+/** 对话里的 worker 入口：只有标题与状态，结果/进度正文仍由 router 复述。 */
+interface WorkerRef { id: string; title: string; status: string; ts: string; resumed?: boolean }
+
+/** 还「在进行中」的会话状态：这些才需要继续轮询刷新，也才显示转圈。 */
+const LIVE_STATUS = new Set(["running", "waiting_router", "idle"]);
+
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_QUOTE_CHARS = 1200;
+/** 跳转后目标消息的高亮时长；返回入口的存活时间（要留给用户点）。 */
+const FLASH_MS = 1600;
+const BACK_HINT_MS = 8000;
+
+/** 引用原文超过上限时截断，并在正文里标注，避免模型误以为原文到此为止。 */
+function clampQuote(text: string): string {
+  if (text.length <= MAX_QUOTE_CHARS) return text;
+  return `${text.slice(0, MAX_QUOTE_CHARS)}\n…（原文过长已截断）`;
+}
+
+/** 引用出处的行号后缀：单行 #L12，多行 #L12-L18，没有行号则只留路径。 */
+function locLabel(src: QuoteSource): string {
+  if (!src.startLine) return "";
+  return src.endLine && src.endLine > src.startLine
+    ? `#L${src.startLine}-L${src.endLine}`
+    : `#L${src.startLine}`;
+}
 
 /** 把引用评论拼成发给模型的文本块（真正进入 user_message 内容，不只是前端展示）。 */
 function composeQuotes(quotes: QuoteComment[]): string {
   return quotes
     .map((q) => {
       const quoted = q.quote.split("\n").map((line) => `> ${line}`).join("\n");
-      return `【引用评论】\n${quoted}\n\n评论：${q.text}`;
+      const head = q.source ? `【引用评论 · ${q.source.path}${locLabel(q.source)}】` : "【引用评论】";
+      return `${head}\n${quoted}\n\n评论：${q.text}`;
     })
     .join("\n\n");
+}
+
+/** 评论浮层贴着选区定位，超出视口时翻到上方。 */
+function popoverPos(rect: { left: number; top: number; bottom: number }) {
+  const width = 340;
+  const height = 208;
+  return {
+    left: Math.min(Math.max(rect.left, 8), window.innerWidth - width - 8),
+    top: rect.bottom + height + 16 < window.innerHeight
+      ? rect.bottom + 8
+      : Math.max(8, rect.top - height - 8),
+  };
 }
 
 function MarkdownBody({ text }: { text: string }) {
@@ -38,6 +85,80 @@ function MarkdownBody({ text }: { text: string }) {
     }
   }, [text]);
   return <div className="md-body" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+const FILE_ICON_PROPS = {
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.7,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+} as const;
+
+/** 真附件卡片：单色小图标 + 等宽字体路径，悬停才有轻微反馈。 */
+function FileCard({ file, onOpen }: { file: ChatFile; onOpen: (path: string) => void }) {
+  return (
+    <button
+      type="button"
+      className={`file-ref ${file.origin}`}
+      title={file.path}
+      onClick={() => onOpen(file.path)}
+    >
+      <span className="file-ref-icon" aria-hidden="true">
+        {file.origin === "attachment" ? (
+          <svg {...FILE_ICON_PROPS}>
+            <path d="M20 11.5 12.3 19a5 5 0 0 1-7-7l8.1-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3" />
+          </svg>
+        ) : (
+          <svg {...FILE_ICON_PROPS}>
+            <path d="M14 3H7.5A1.5 1.5 0 0 0 6 4.5v15A1.5 1.5 0 0 0 7.5 21h9a1.5 1.5 0 0 0 1.5-1.5V7z" />
+            <path d="M14 3v4.5h4.5" />
+          </svg>
+        )}
+      </span>
+      <span className="file-ref-path">{compactPath(file.path)}</span>
+    </button>
+  );
+}
+
+/**
+ * 回复里的 worker 入口：一个可点的胶囊（图标 + 标题 + 运行中转圈）加右侧状态。
+ * 只做入口，不渲染 worker 的结果/进度正文——那是 router 该复述的内容。
+ */
+function WorkerRefs({ workers, onOpen }: { workers: WorkerRef[]; onOpen: (id: string) => void }) {
+  if (workers.length === 0) return null;
+  return (
+    <div className="worker-refs" data-copy-skip>
+      {workers.map((w) => {
+        const live = LIVE_STATUS.has(w.status);
+        return (
+          <div className="worker-ref-row" key={w.id}>
+            <button
+              type="button"
+              className="worker-ref"
+              title={`${w.title}（${w.id}）`}
+              onClick={() => onOpen(w.id)}
+            >
+              <span className="worker-ref-icon" aria-hidden="true">
+                <svg {...FILE_ICON_PROPS}>
+                  <rect x="4" y="6" width="16" height="12" rx="2.5" />
+                  <rect x="9.5" y="11" width="5" height="2.6" rx="0.8" />
+                </svg>
+              </span>
+              <span className="worker-ref-title">{w.title}</span>
+              {live && <span className="worker-ref-spin" aria-hidden="true" />}
+            </button>
+            <span className="worker-ref-meta">
+              {w.resumed ? "复用 · " : ""}
+              {SESSION_STATUS_LABEL[w.status] ?? w.status}
+              {w.ts ? ` · ${fmtTime(w.ts)}` : ""}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function fileToDataUrl(file: File): Promise<string> {
@@ -65,12 +186,22 @@ function localPathFromPaste(text: string): string | null {
 
 
 
-function payloadFiles(p: Record<string, unknown>, text: string): string[] {
-  const listed = [
-    ...(Array.isArray(p.products) ? p.products : []),
-    ...(Array.isArray(p.attachments) ? p.attachments : []),
-  ].map((v) => String(v)).filter(Boolean);
-  return [...new Set([...listed, ...extractFileRefs(text)])];
+/**
+ * 文件卡片的唯一来源是事件里的 `products` / `attachments`。
+ * 正文里提到的文件名只是文字，不做猜测、不生成卡片，避免点开 404。
+ */
+function payloadFiles(p: Record<string, unknown>): ChatFile[] {
+  const pick = (value: unknown, origin: ChatFile["origin"]): ChatFile[] =>
+    (Array.isArray(value) ? value : [])
+      .map((item) => String(item))
+      .filter(Boolean)
+      .map((path) => ({ path, origin }));
+  const seen = new Set<string>();
+  return [...pick(p.products, "product"), ...pick(p.attachments, "attachment")].filter((f) => {
+    if (seen.has(f.path)) return false;
+    seen.add(f.path);
+    return true;
+  });
 }
 
 function toChat(e: StreamEvent): ChatMsg | null {
@@ -82,8 +213,9 @@ function toChat(e: StreamEvent): ChatMsg | null {
       role: "user",
       text,
       ts: e.event.ts,
+      trace: e.event.trace_id,
       via: p.channel === "web" ? "网页" : "飞书",
-      files: payloadFiles(p, text),
+      files: payloadFiles(p),
     };
   }
   if (e.stream === "outbox" && e.event.type === "router_message") {
@@ -94,8 +226,9 @@ function toChat(e: StreamEvent): ChatMsg | null {
       role: "assistant",
       text,
       ts: e.event.ts,
+      trace: e.event.trace_id,
       via: "飞书",
-      files: payloadFiles(p, text),
+      files: payloadFiles(p),
     };
   }
   return null;
@@ -503,7 +636,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
                 rows={1}
                 placeholder={gatewayOffline
                   ? "gateway 离线，先启动 gateway…"
-                  : "输入消息；选中消息文字可加引用评论；可直接粘贴文件或 @D:\\项目\\文件.md 路径…"}
+                  : "输入消息；选中消息或右侧预览里的文字可加引用评论；可直接粘贴文件或 @D:\\项目\\文件.md 路径…"}
                 onChange={(e) => setDraft(e.target.value)}
                 onPaste={handlePaste}
                 onDrop={handleDrop}

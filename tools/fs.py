@@ -800,7 +800,7 @@ def build_fs_tools(
         if timed_out:
             results.append(
                 f"[已超时] 搜索超过 {float(scan_timeout_s):.0f}s，只返回已遍历到的部分结果；"
-                f"请缩小 path（不要直接搜 D:\\ 盘根）或加更精确的 pattern/glob。"
+                f"请缩小 path（不要用盘符根目录）或加更精确的 pattern/glob。"
             )
         if total == 0 and not timed_out:
             return [f"[no matches] pattern={pattern!r} root={search_root} (0 个文件)"]
@@ -923,7 +923,7 @@ def build_fs_tools(
                 return (
                     f"[已超时] 搜索超过 {float(scan_timeout_s):.0f}s，未命中；"
                     f"pattern={pattern!r} root={target}{skip_note}。"
-                    "请缩小 path（不要直接搜 D:\\ 盘根）或加更精确的 pattern/glob。"
+                    "请缩小 path（不要用盘符根目录）或加更精确的 pattern/glob。"
                 )
             return (
                 f"[no matches] pattern={pattern!r} root={target}"
@@ -938,7 +938,7 @@ def build_fs_tools(
         if timed_out:
             output.append(
                 f"[已超时] 搜索超过 {float(scan_timeout_s):.0f}s，只返回已遍历到的部分命中；"
-                "请缩小 path（不要直接搜 D:\\ 盘根）或加更精确的 pattern/glob。"
+                "请缩小 path（不要用盘符根目录）或加更精确的 pattern/glob。"
             )
         return "\n".join(output)
 

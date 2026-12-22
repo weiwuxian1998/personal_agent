@@ -1,9 +1,24 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import { fileKind, fileName, fileUrl } from "./lib.js";
+import { fileKind, fileName, fileUrl, shortId } from "./lib.js";
+import { WorkerTabPane } from "./Workers.js";
 
 type ViewMode = "rendered" | "source" | "table";
+
+/** 面板页签可以是文件，也可以是一个 worker 会话（id 形如 `worker:<task_id>`）。 */
+function isWorkerRef(ref: string): boolean {
+  return ref.startsWith("worker:");
+}
+
+/** 预览里选中文字后交给输入框的引用：带文件路径与起止行号。 */
+export interface FileQuote {
+  path: string;
+  quote: string;
+  startLine?: number;
+  endLine?: number;
+  rect: { left: number; top: number; bottom: number };
+}
 
 function formatBytes(n: number): string {
   if (!n) return "";
@@ -37,12 +52,19 @@ function tabBadge(path: string): string {
   return (ext || "TXT").toUpperCase().slice(0, 4);
 }
 
-function parseDelimited(text: string, delimiter: string): { rows: string[][]; truncated: boolean } {
+function parseDelimited(text: string, delimiter: string): {
+  rows: string[][];
+  rowLines: number[];
+  truncated: boolean;
+} {
   const rows: string[][] = [];
+  const rowLines: number[] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
   let truncated = false;
+  let line = 1;
+  let rowStart = 1;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quoted) {
@@ -55,6 +77,8 @@ function parseDelimited(text: string, delimiter: string): { rows: string[][]; tr
         }
       } else {
         cell += ch;
+        // 引号内的换行同样占用源码行，行号才不会错位
+        if (ch === "\n") line += 1;
       }
       continue;
     }
@@ -67,8 +91,11 @@ function parseDelimited(text: string, delimiter: string): { rows: string[][]; tr
       if (ch === "\r" && text[i + 1] === "\n") i += 1;
       row.push(cell);
       rows.push(row);
+      rowLines.push(rowStart);
       row = [];
       cell = "";
+      line += 1;
+      rowStart = line;
       if (rows.length >= 200) {
         truncated = true;
         break;
@@ -80,24 +107,75 @@ function parseDelimited(text: string, delimiter: string): { rows: string[][]; tr
   if (!truncated && (cell || row.length)) {
     row.push(cell);
     rows.push(row);
+    rowLines.push(rowStart);
   }
   const maxCols = Math.min(30, Math.max(0, ...rows.map((r) => r.length)));
-  return { rows: rows.map((r) => r.slice(0, maxCols)), truncated };
+  return { rows: rows.map((r) => r.slice(0, maxCols)), rowLines, truncated };
 }
 
-/** 右侧分栏文件预览：多 tab，IDE 风格行号，Markdown/HTML/CSV 可切换视图。 */
+function elementOf(node: Node | null): Element | null {
+  if (!node) return null;
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+/** 在 Markdown 块的源码原文里用选中文字收窄行号；匹配不上返回 null（退回整块区间）。 */
+function narrowBlockLines(
+  raw: string,
+  blockStart: number,
+  quote: string,
+): { start: number; end: number } | null {
+  const norm = (s: string) => s.replace(/[\s\u00a0]+/g, " ").trim();
+  // 渲染后的文字没有 # * _ ` > | 这些标记，第二次尝试去掉标记再匹配
+  const strip = (s: string) => norm(s.replace(/[#*_`>|]/g, ""));
+  for (const prepare of [norm, strip]) {
+    const spans: Array<[number, number]> = [];
+    let hay = "";
+    for (const part of raw.split("\n")) {
+      if (hay) hay += " ";
+      const at = hay.length;
+      hay += prepare(part);
+      spans.push([at, hay.length]);
+    }
+    const needle = prepare(quote);
+    const idx = needle ? hay.indexOf(needle) : -1;
+    if (idx < 0) continue;
+    const last = idx + needle.length - 1;
+    let from = Math.max(0, spans.findIndex(([s, e]) => idx >= s && idx <= e));
+    let to = from;
+    for (let i = spans.length - 1; i >= from; i -= 1) {
+      if (last >= spans[i][0] && last <= spans[i][1]) {
+        to = i;
+        break;
+      }
+    }
+    return { start: blockStart + from, end: blockStart + Math.max(from, to) };
+  }
+  return null;
+}
+
+/**
+ * 右侧分栏面板：页签里既可以是文件，也可以是一个 worker 会话。
+ * 文件页签走 IDE 风格预览；worker 页签把内容交给 WorkerTabPane，容器与页签样式完全一致。
+ */
 export default function FilePreview({
-  paths,
+  refs,
   active,
+  workerTitles,
   onSelect,
   onClose,
+  onQuote,
+  onQuoteClear,
 }: {
-  paths: string[];
+  refs: string[];
   active: string;
-  onSelect: (path: string) => void;
-  onClose: (path: string) => void;
+  workerTitles?: Record<string, string>;
+  onSelect: (ref: string) => void;
+  onClose: (ref: string) => void;
+  onQuote: (quote: FileQuote) => void;
+  onQuoteClear: () => void;
 }) {
   const path = active;
+  const workerTab = isWorkerRef(path);
   const kind = fileKind(path);
   const name = fileName(path);
   const src = fileUrl(path);
@@ -118,7 +196,7 @@ export default function FilePreview({
   }, [path]);
 
   useEffect(() => {
-    if (kind !== "text") return;
+    if (workerTab || kind !== "text") return;
     let alive = true;
     setLoading(true);
     setError("");
@@ -144,41 +222,133 @@ export default function FilePreview({
     return () => {
       alive = false;
     };
-  }, [kind, src]);
+  }, [kind, src, workerTab]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose(path);
+      if (e.key !== "Escape") return;
+      // 评论浮层打开时，Escape 只关浮层，不关 tab
+      if (document.querySelector(".quote-popover")) return;
+      onClose(path);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, path]);
 
-  const rendered = useMemo(() => {
-    if (!text || !isMarkdown) return "";
-    return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
+  // 按 top-level token 分块渲染 Markdown，给每块标上它在源码里的起止行
+  const mdBlocks = useMemo(() => {
+    if (!text || !isMarkdown) return [];
+    let line = 1;
+    return marked.lexer(text).map((token) => {
+      const start = line;
+      const raw = typeof token.raw === "string" ? token.raw : "";
+      const breaks = (raw.match(/\n/g) ?? []).length;
+      const end = start + Math.max(0, breaks - (raw.endsWith("\n") ? 1 : 0));
+      line = start + breaks;
+      return { start, end, raw, html: marked.parser([token]) as string };
+    });
   }, [text, isMarkdown]);
+
+  const rendered = useMemo(() => {
+    if (!mdBlocks.length) return "";
+    return DOMPurify.sanitize(
+      mdBlocks
+        .map(
+          (block) =>
+            `<div class="md-block" data-line-start="${block.start}" data-line-end="${block.end}">${block.html}</div>`,
+        )
+        .join(""),
+    );
+  }, [mdBlocks]);
 
   const lines = useMemo(() => text.split("\n").slice(0, 5000), [text]);
   const lineTruncated = text.split("\n").length > 5000;
   const table = useMemo(
-    () => (isDelimited ? parseDelimited(text, ext === "tsv" ? "\t" : ",") : { rows: [], truncated: false }),
+    () =>
+      isDelimited
+        ? parseDelimited(text, ext === "tsv" ? "\t" : ",")
+        : { rows: [], rowLines: [], truncated: false },
     [text, ext, isDelimited],
   );
   const badge = tabBadge(path);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  /** 选中区间 → 源码起止行：源码/表格靠 data-line，Markdown 渲染靠块 + 块内收窄。 */
+  function locateSelection(range: Range, quote: string): { start?: number; end?: number } {
+    const startEl = elementOf(range.startContainer);
+    const endEl = elementOf(range.endContainer);
+    if (mode !== "rendered") {
+      const a = Number(startEl?.closest("[data-line]")?.getAttribute("data-line") ?? 0);
+      const b = Number(endEl?.closest("[data-line]")?.getAttribute("data-line") ?? 0);
+      if (!a && !b) return {};
+      const s = a || b;
+      const e = b || a;
+      return { start: Math.min(s, e), end: Math.max(s, e) };
+    }
+    const blockOf = (el: Element | null) => {
+      const box = el?.closest("[data-line-start]");
+      if (!box) return null;
+      const start = Number(box.getAttribute("data-line-start"));
+      const end = Number(box.getAttribute("data-line-end") ?? start);
+      return {
+        start,
+        end,
+        raw: mdBlocks.find((item) => item.start === start && item.end === end)?.raw ?? "",
+      };
+    };
+    const from = blockOf(startEl);
+    const to = blockOf(endEl);
+    if (!from) return to ? { start: to.start, end: to.end } : {};
+    if (!to) return { start: from.start, end: from.end };
+    if (from.start === to.start) {
+      return narrowBlockLines(from.raw, from.start, quote) ?? { start: from.start, end: from.end };
+    }
+    return { start: from.start, end: Math.max(from.start, to.end) };
+  }
+
+  function handleQuoteSelection() {
+    if (kind !== "text") return;
+    if (mode === "rendered" && isHtml) return; // HTML 预览在 iframe 里，不参与批注
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const body = bodyRef.current;
+    if (!body || !body.contains(range.startContainer) || !body.contains(range.endContainer)) return;
+    const quote = sel.toString().replace(/\u00a0/g, " ").trim();
+    if (!quote) return;
+    const { start, end } = locateSelection(range, quote);
+    const rect = range.getBoundingClientRect();
+    onQuote({
+      path,
+      quote,
+      startLine: start,
+      endLine: end,
+      rect: { left: rect.left, top: rect.top, bottom: rect.bottom },
+    });
+  }
+
+  function switchMode(next: ViewMode) {
+    setMode(next);
+    onQuoteClear();
+  }
 
   return (
-    <aside className="file-panel" role="dialog" aria-label={`文件预览：${name}`}>
+    <aside className="file-panel" role="dialog" aria-label={workerTab ? "Worker 详情" : `文件预览：${name}`}>
       <div className="file-panel-tabs">
-        {paths.map((item) => (
+        {refs.map((item) => (
           <div
             className={`file-tab ${item === path ? "active" : ""}`}
             key={item}
-            onClick={() => onSelect(item)}
+            onClick={() => {
+              onQuoteClear();
+              onSelect(item);
+            }}
             title={item}
           >
-            <span className="file-tab-icon">{tabBadge(item)}</span>
-            <span className="file-tab-name">{fileName(item)}</span>
+            <span className="file-tab-icon">{isWorkerRef(item) ? "WK" : tabBadge(item)}</span>
+            <span className="file-tab-name">
+              {isWorkerRef(item) ? workerTitles?.[item] || shortId(item) : fileName(item)}
+            </span>
             <button
               type="button"
               className="file-tab-close"
@@ -193,93 +363,104 @@ export default function FilePreview({
           </div>
         ))}
         <span className="spacer" />
-        <a className="file-icon-btn" href={fileUrl(path, true)} title="下载当前文件">↓</a>
+        {!workerTab && <a className="file-icon-btn" href={fileUrl(path, true)} title="下载当前文件">↓</a>}
       </div>
 
-      <div className="file-panel-toolbar">
-        <span className="mono file-panel-path" title={path}>{path}</span>
-        <span className="spacer" />
-        {canToggle && (
-          <div className="file-segment">
-            {isDelimited ? (
-              <>
-                <button type="button" className={mode === "table" ? "active" : ""} onClick={() => setMode("table")}>表格</button>
-                <button type="button" className={mode === "source" ? "active" : ""} onClick={() => setMode("source")}>源码</button>
-              </>
-            ) : (
-              <>
-                <button type="button" className={mode === "rendered" ? "active" : ""} onClick={() => setMode("rendered")}>预览</button>
-                <button type="button" className={mode === "source" ? "active" : ""} onClick={() => setMode("source")}>源码</button>
-              </>
+      {workerTab ? (
+        <WorkerTabPane id={path} />
+      ) : (
+        <>
+          <div className="file-panel-toolbar">
+            <span className="mono file-panel-path" title={path}>{path}</span>
+            <span className="spacer" />
+            {canToggle && (
+              <div className="file-segment">
+                {isDelimited ? (
+                  <>
+                    <button type="button" className={mode === "table" ? "active" : ""} onClick={() => switchMode("table")}>表格</button>
+                    <button type="button" className={mode === "source" ? "active" : ""} onClick={() => switchMode("source")}>源码</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className={mode === "rendered" ? "active" : ""} onClick={() => switchMode("rendered")}>预览</button>
+                    <button type="button" className={mode === "source" ? "active" : ""} onClick={() => switchMode("source")}>源码</button>
+                  </>
+                )}
+              </div>
+            )}
+            {kind === "text" && (
+              <button type="button" className="file-tool-btn" onClick={() => setWrap((v) => !v)}>
+                {wrap ? "不换行" : "自动换行"}
+              </button>
             )}
           </div>
-        )}
-        {kind === "text" && (
-          <button type="button" className="file-tool-btn" onClick={() => setWrap((v) => !v)}>
-            {wrap ? "不换行" : "自动换行"}
-          </button>
-        )}
-      </div>
 
-      <div className={`file-panel-body ${kind}`}>
-        {kind === "image" && <img src={src} alt={name} />}
-        {kind === "pdf" && <iframe src={src} title={name} />}
-        {kind === "video" && <video src={src} controls />}
-        {kind === "audio" && <audio src={src} controls />}
-        {kind === "other" && (
-          <div className="file-panel-empty">
-            <div className="file-big-icon">{badge}</div>
-            <p>此类型不支持在线预览</p>
-            <a className="btn primary" href={fileUrl(path, true)}>下载文件</a>
-          </div>
-        )}
-        {kind === "text" &&
-          (loading ? (
-            <div className="empty">加载中…</div>
-          ) : error ? (
-            <div className="empty">{error}</div>
-          ) : mode === "rendered" && isMarkdown ? (
-            <div className="file-markdown" dangerouslySetInnerHTML={{ __html: rendered }} />
-          ) : mode === "rendered" && isHtml ? (
-            <iframe className="file-html" title={name} sandbox="" src={src} />
-          ) : mode === "table" && isDelimited ? (
-            <div className="file-table-wrap">
-              <table className="file-table">
-                <tbody>
-                  {table.rows.map((row, rowIndex) => (
-                    <tr key={rowIndex}>
-                      {row.map((cell, cellIndex) => (
-                        rowIndex === 0
-                          ? <th key={cellIndex}>{cell || "\u00a0"}</th>
-                          : <td key={cellIndex}>{cell || "\u00a0"}</td>
+          <div
+            className={`file-panel-body ${kind}`}
+            ref={bodyRef}
+            onMouseUp={handleQuoteSelection}
+            onScroll={onQuoteClear}
+          >
+            {kind === "image" && <img src={src} alt={name} />}
+            {kind === "pdf" && <iframe src={src} title={name} />}
+            {kind === "video" && <video src={src} controls />}
+            {kind === "audio" && <audio src={src} controls />}
+            {kind === "other" && (
+              <div className="file-panel-empty">
+                <div className="file-big-icon">{badge}</div>
+                <p>此类型不支持在线预览</p>
+                <a className="btn primary" href={fileUrl(path, true)}>下载文件</a>
+              </div>
+            )}
+            {kind === "text" &&
+              (loading ? (
+                <div className="empty">加载中…</div>
+              ) : error ? (
+                <div className="empty">{error}</div>
+              ) : mode === "rendered" && isMarkdown ? (
+                <div className="file-markdown" dangerouslySetInnerHTML={{ __html: rendered }} />
+              ) : mode === "rendered" && isHtml ? (
+                <iframe className="file-html" title={name} sandbox="" src={src} />
+              ) : mode === "table" && isDelimited ? (
+                <div className="file-table-wrap">
+                  <table className="file-table">
+                    <tbody>
+                      {table.rows.map((row, rowIndex) => (
+                        <tr key={rowIndex} data-line={table.rowLines[rowIndex] ?? rowIndex + 1}>
+                          {row.map((cell, cellIndex) => (
+                            rowIndex === 0
+                              ? <th key={cellIndex}>{cell || "\u00a0"}</th>
+                              : <td key={cellIndex}>{cell || "\u00a0"}</td>
+                          ))}
+                        </tr>
                       ))}
-                    </tr>
+                    </tbody>
+                  </table>
+                  {table.truncated && <div className="code-truncated">仅显示前 200 行，完整内容请下载</div>}
+                </div>
+              ) : (
+                <div className={`code-view ${wrap ? "wrap" : ""}`}>
+                  {lines.map((line, i) => (
+                    <div className="code-line" key={i} data-line={i + 1}>
+                      <span className="code-ln">{i + 1}</span>
+                      <span className="code-text">{line || "\u00a0"}</span>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-              {table.truncated && <div className="code-truncated">仅显示前 200 行，完整内容请下载</div>}
-            </div>
-          ) : (
-            <div className={`code-view ${wrap ? "wrap" : ""}`}>
-              {lines.map((line, i) => (
-                <div className="code-line" key={i}>
-                  <span className="code-ln">{i + 1}</span>
-                  <span className="code-text">{line || "\u00a0"}</span>
+                  {lineTruncated && <div className="code-truncated">仅显示前 5000 行，完整内容请下载</div>}
                 </div>
               ))}
-              {lineTruncated && <div className="code-truncated">仅显示前 5000 行，完整内容请下载</div>}
-            </div>
-          ))}
-      </div>
+          </div>
 
-      <div className="file-panel-status">
-        <span>
-          {badge}{size ? ` · ${formatBytes(size)}` : ""}
-          {kind === "text" ? ` · ${lines.length}${lineTruncated ? "+" : ""} 行` : ""}
-        </span>
-        <span className="spacer" />
-        <span>{mode === "rendered" && canToggle ? "渲染视图" : mode === "table" ? "表格视图" : "源码视图"}</span>
-      </div>
+          <div className="file-panel-status">
+            <span>
+              {badge}{size ? ` · ${formatBytes(size)}` : ""}
+              {kind === "text" ? ` · ${lines.length}${lineTruncated ? "+" : ""} 行` : ""}
+            </span>
+            <span className="spacer" />
+            <span>{mode === "rendered" && canToggle ? "渲染视图" : mode === "table" ? "表格视图" : "源码视图"}</span>
+          </div>
+        </>
+      )}
     </aside>
   );
 }

@@ -402,6 +402,40 @@ button.btn.primary:disabled { background: var(--text-3); border-color: var(--tex
 .file-ref:hover .file-ref-icon { color: var(--text-2); }
 .file-ref-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------------- 对话里的 worker 入口 ---------------- */
+/* 回复顶部一行入口条：只放「标题 + 状态」，worker 的结果/进度正文由 router 复述 */
+.worker-refs {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 0 0 10px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.worker-ref-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.worker-ref {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto;
+  max-width: min(100%, 420px); padding: 3px 11px 3px 9px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--bg);
+  color: var(--text-2); cursor: pointer; text-align: left;
+  font-family: inherit; font-size: 12px; line-height: 1.55;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.worker-ref:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
+.worker-ref:focus-visible { outline: none; border-color: var(--text); box-shadow: 0 0 0 3px rgba(13, 13, 13, .06); }
+.worker-ref-icon { display: inline-flex; flex: none; color: var(--text-3); }
+.worker-ref-icon svg { width: 13px; height: 13px; display: block; }
+.worker-ref:hover .worker-ref-icon { color: var(--text-2); }
+.worker-ref-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-ref-meta { font-size: 11px; color: var(--text-3); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+/* 运行中才转圈，其余状态保持静止 */
+.worker-ref-spin {
+  width: 11px; height: 11px; flex: none; border-radius: 50%;
+  border: 1.4px solid var(--border-strong); border-top-color: var(--text-2);
+  animation: worker-spin .8s linear infinite;
+}
+@keyframes worker-spin { to { transform: rotate(360deg); } }
+
+/* worker 页签复用文件面板容器：正文用白底（详情 section 自带内边距） */
+.file-panel-body.worker { background: var(--bg); }
+
 /* 右侧分栏文件面板：IDE 风格 tab + 路径栏 + 行号源码/渲染切换 */
 .file-panel {
   flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column;

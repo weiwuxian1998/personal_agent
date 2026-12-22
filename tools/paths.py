@@ -88,7 +88,8 @@ def resolve_in_roots(path: str | Path, roots: list[str | Path]) -> Path:
             return resolve_in_workspace(path, root)
         except PathOutsideWorkspace as exc:
             last = exc
-    raise last or PathOutsideWorkspace(f"路径越界: {path}")
+    allowed = ", ".join(str(Path(root).expanduser()) for root in roots)
+    raise PathOutsideWorkspace(f"路径越界: {path} 不在任何允许的根内（{allowed}）") from last
 
 
 def root_of(path: str | Path, roots: list[str | Path]) -> Path:

@@ -90,12 +90,12 @@ MIME_BY_EXT: dict[str, str] = {
 }
 
 _WRITE_HINT = "请用相对工作区根或工作区内绝对路径重试；工作区外文件不允许读写。"
-_OUTSIDE_HINT = "路径必须位于 workspace_root 之内（不允许 ../ 或符号链接逃逸）。"
-_READ_HINT = "路径必须位于 workspace_root 或只读附件目录内（不允许 ../ 或符号链接逃逸）。"
+_OUTSIDE_HINT = "路径必须位于可写根之内（不允许 ../ 或符号链接逃逸）；助手仓库目录一律不可写。"
+_READ_HINT = "路径无法解析或不在允许的读根内（相对路径按 workspace_root 解析）。"
 _READONLY_HINT = "附件目录只读；把产出写到 workspace_root 内，附件仅用于读取。"
 _FORBIDDEN_HINT = (
-    "系统目录（C:\\Windows、AppData、Program Files 等）与助手自身的源码属于硬禁区，写入/删除一律拒绝；"
-    "仓库里的日志/临时文件/构建产物不受此限。"
+    "系统目录（C:\\Windows、AppData、Program Files 等）与助手仓库整棵目录属于硬禁区，写入/删除一律拒绝；"
+    "可写根默认是 D 盘，C 盘只有 %TEMP%、pip/npm 缓存放行。"
 )
 
 
@@ -314,25 +314,41 @@ def build_fs_tools(
     max_read_lines: int = 2000,
     read_roots: list[Path] | None = None,
     write_roots: list[Path] | None = None,
+    read_unrestricted: bool = False,
     scan_timeout_s: float = 30.0,
 ) -> list[BaseTool]:
     """构造文件工具集，顺序固定为 [Read, Write, Edit, DeleteFile, Glob, Grep]。
 
     参数均由装配器注入（`tools.yaml` 里的 `{workspace_root}` / `{tool_outputs_dir}`）。
-    - `write_roots`（可玩耍区）：读写删都在这里；默认只有 `workspace_root`；
-    - `read_roots`（只读白名单）：如飞书附件目录、Desktop/Downloads/Documents，
-      Read/Glob/Grep 可读，Write/Edit/DeleteFile 落到那里返回 `path_read_only`；
-    - 禁区（`C:\\Windows`、`AppData` 等，见 `tools/rules.py`）即使被配成可玩耍区也拒绝，
-      返回 `error_class="path_forbidden"`。
+    - `write_roots`（可写根）：读写删都以它为界，默认只有 `workspace_root`；
+      装配器传 `[settings.write_root_path]`（默认整块 D 盘），与 Shell 的 write_roots 同源；
+    - `read_unrestricted`：读不受白名单限制（本机所有文件可读）；为 False 时仍按
+      `workspace_root + read_roots` 白名单读（脚本自测用）；
+    - `read_roots`（只读白名单）：仅 `read_unrestricted=False` 时有意义，Read/Glob/Grep
+      可读，Write/Edit/DeleteFile 落到那里返回 `path_read_only`；
+    - 禁区（`C:\\Windows`、`AppData` 等系统目录与整个助手仓库，见 `tools/rules.py`）
+      即使被配成可写根也拒绝，返回 `error_class="path_forbidden"`。
     """
     root = Path(workspace_root).expanduser().resolve()
     outputs_dir = Path(tool_outputs_dir).expanduser()
     read_cap = max(1, int(max_read_lines))
     read_only = [Path(item).expanduser().resolve() for item in (read_roots or [])]
     writable = [Path(item).expanduser().resolve() for item in (write_roots or [root])]
-    if root not in writable:
-        writable.insert(0, root)
     allowed_roots = [*writable, *read_only]
+
+    def _read_target(path: str | None) -> tuple[Path, Path]:
+        """解析读目标与用于展示/排除判断的根；读不受限时根取目标所在盘符。"""
+        if not read_unrestricted:
+            target = resolve_in_roots(path, allowed_roots) if path else root
+            return target, root_of(target, allowed_roots)
+        raw = Path(str(path)).expanduser() if path else root
+        candidate = raw if path is None or raw.is_absolute() else root / raw
+        try:
+            target = candidate.resolve()
+        except OSError as exc:
+            raise ValueError(f"无法解析路径 {path!r}: {exc}") from exc
+        anchor = Path(target.anchor) if target.anchor else root
+        return target, anchor
 
     # ------------------------------------------------------------ Read
     @tool("Read")
@@ -342,7 +358,7 @@ def build_fs_tools(
         limit: int = 2000,
         as_: Literal["auto", "text", "image"] = "auto",
     ) -> Any:
-        """读取工作区（或只读附件目录）内的文件内容。
+        """读取本机文件内容（读不受限；相对路径按 workspace_root 解析）。
 
         无状态：每次从磁盘读取，不缓存。
 
@@ -368,7 +384,7 @@ def build_fs_tools(
           offset_out_of_range / image_too_large / not_an_image）
         """
         try:
-            target = resolve_in_roots(path, allowed_roots)
+            target, _ = _read_target(path)
         except ValueError as exc:
             return tool_error("path_outside_workspace", str(exc), hint=_READ_HINT)
         if not target.exists():
@@ -488,7 +504,7 @@ def build_fs_tools(
     # ------------------------------------------------------------ Write
     @tool("Write")
     def write_tool(path: str, content: str, mode: Literal["overwrite", "append"] = "overwrite") -> dict[str, Any]:
-        """写入工作区内的文本文件，支持覆盖与追加两种模式。
+        """写入可写根内的文本文件，支持覆盖与追加两种模式。
 
         无状态：mode="overwrite"（默认）整文件覆盖；mode="append" 在文件末尾追加，
         文件不存在时行为与覆盖一致（自动创建）；父目录不存在会自动创建；
@@ -517,7 +533,7 @@ def build_fs_tools(
         if is_forbidden(target):
             return tool_error(
                 "path_forbidden",
-                f"目标落在禁区（系统目录或助手源码），不允许写入: {target}",
+                f"目标落在禁区（系统目录或助手仓库），不允许写入: {target}",
                 hint=_FORBIDDEN_HINT,
             )
         if target.exists() and target.is_dir():
@@ -583,7 +599,7 @@ def build_fs_tools(
         if is_forbidden(target):
             return tool_error(
                 "path_forbidden",
-                f"目标落在禁区（系统目录或助手源码），不允许编辑: {target}",
+                f"目标落在禁区（系统目录或助手仓库），不允许编辑: {target}",
                 hint=_FORBIDDEN_HINT,
             )
         if not target.exists():
@@ -652,7 +668,7 @@ def build_fs_tools(
     # ------------------------------------------------------------ DeleteFile
     @tool("DeleteFile")
     def delete_file_tool(paths: list[str] | str) -> dict[str, Any]:
-        """删除可玩耍区内的一个或多个文件（默认走回收站）。
+        """删除可写根内的一个或多个文件（默认走回收站）。
 
         无状态：只删文件，不删目录、不递归；不存在的路径记为 failed 而不是抛异常。
         单次最多 10 个（个人文件规则：超过请拆批并逐批确认）。
@@ -711,7 +727,7 @@ def build_fs_tools(
     # ------------------------------------------------------------ Glob
     @tool("Glob")
     def glob_tool(pattern: str, path: str | None = None, limit: int = 200) -> Any:
-        """按 glob 模式查找工作区（或只读附件目录）内的文件，按修改时间新→旧返回。
+        """按 glob 模式查找本机目录下的文件，按修改时间新→旧返回（读不受限）。
 
         无状态：每次实时遍历磁盘；结果只含文件，不含目录；
         始终排除 `.git` / `node_modules` / `.venv` / `__pycache__` 目录。
@@ -720,7 +736,7 @@ def build_fs_tools(
         - pattern: 相对搜索根的 glob，支持 `**`（如 `**/*.py`、`src/**/test_*.py`）；
           **不允许 `..`**（`Path.glob` 会真的向上穿越目录），也不允许指向搜索根之外的
           绝对路径——两者都返回 `error_class="invalid_pattern"`
-        - path: 搜索根（workspace_root / 附件目录内的绝对路径，或相对工作区路径）；
+        - path: 搜索根（workspace_root 内的绝对路径，或相对工作区路径；读不受限）；
           默认 workspace_root
         - limit: 最多返回条数（默认 200，硬上限 2000）
 
@@ -730,8 +746,7 @@ def build_fs_tools(
         - 参数/路径错误：`{"ok": false, "error_class": ...}`。
         """
         try:
-            search_root = resolve_in_roots(path, allowed_roots) if path else root
-            base_root = root_of(search_root, allowed_roots)
+            search_root, base_root = _read_target(path)
         except ValueError as exc:
             return tool_error("path_outside_workspace", str(exc), hint=_READ_HINT)
         if not search_root.exists():
@@ -827,7 +842,7 @@ def build_fs_tools(
 
         入参：
         - pattern: Python 正则（re.search 语义）
-        - path: 搜索根（文件或目录；工作区或附件目录内）；默认 workspace_root
+        - path: 搜索根（文件或目录；本机任意路径，读不受限）；默认 workspace_root
         - glob: 只搜匹配该 glob 的文件（如 `*.py`，同时匹配相对路径与文件名）
         - n: True 输出 `文件:行号: 内容`；False 输出 `文件: 内容`
         - limit: 最多返回命中行数（默认 200，硬上限 2000）
@@ -849,8 +864,7 @@ def build_fs_tools(
             )
 
         try:
-            target = resolve_in_roots(path, allowed_roots) if path else root
-            base_root = root_of(target, allowed_roots)
+            target, base_root = _read_target(path)
         except ValueError as exc:
             return tool_error("path_outside_workspace", str(exc), hint=_READ_HINT)
         if not target.exists():

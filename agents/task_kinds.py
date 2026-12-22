@@ -63,25 +63,25 @@ def _worker_tools(
     *,
     settings: Settings,
     task: TaskSpec,
-    read_roots: list[Path],
-    write_roots: list[Path],
 ) -> list[Any]:
     """general / memory_consolidate 共用的工具装配：fs + shell + web。"""
     workspace = settings.workspace_root
-    tool_root = settings.tool_root_path
+    write_roots = settings.write_root_paths
     tools = build_fs_tools(
         workspace_root=workspace,
         tool_outputs_dir=settings.tool_outputs_dir,
-        read_roots=[tool_root, *read_roots],
-        write_roots=[tool_root, *write_roots],
+        read_unrestricted=True,
+        write_roots=write_roots,
         scan_timeout_s=settings.fs_scan_timeout_s,
     )
     tools.extend(
         build_shell_tools(
             profile="worker",
-            workspace_root=tool_root,
+            workspace_root=settings.write_root_path,
             tool_outputs_dir=settings.tool_outputs_dir,
             default_cwd=task.cwd,
+            # 与上方 fs 写根同源：都在 settings.write_root_paths。
+            write_roots=write_roots,
         )
     )
     tools.extend(
@@ -99,13 +99,7 @@ def _worker_tools(
 
 
 def _general_tools(*, settings: Settings, task: TaskSpec, redis_client: Any = None) -> list[Any]:
-    # tool_root 是工具访问根（本机 D:\）；workspace_root 只作默认项目目录。
-    return _worker_tools(
-        settings=settings,
-        task=task,
-        read_roots=[*settings.readonly_root_paths, settings.inbox_dir],
-        write_roots=[settings.workspace_root],
-    )
+    return _worker_tools(settings=settings, task=task)
 
 
 def _memory_prompt(settings: Settings) -> str:
@@ -147,7 +141,7 @@ _REGISTRY: dict[str, TaskKindSpec] = {
     "memory_consolidate": TaskKindSpec(
         kind="memory_consolidate",
         system_prompt=_memory_prompt,
-        # 与 general 同一套通用工具：tool_root 覆盖 memory 区后，整理 worker 可直接
+        # 与 general 同一套通用工具：可写根覆盖 DATA_DIR 后，整理 worker 可直接
         # 用 Read/Write/Edit 维护记忆，不再被迫走 Shell。
         build_tools=_general_tools,
         default_cwd=lambda s: s.router_dir,

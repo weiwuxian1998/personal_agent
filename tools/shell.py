@@ -532,6 +532,7 @@ def _execute(
     default_timeout_ms: int,
     tool_outputs_dir: Path,
     workspace_root: Path,
+    write_roots: list[Path] | None = None,
     confirmed: bool = False,
     background: bool = False,
 ) -> dict[str, Any]:
@@ -674,6 +675,7 @@ def _execute(
         command,
         workspace_root=Path(workspace_root),
         base_dir=run_cwd,
+        write_roots=write_roots,
     )
     if hit is not None and not (confirmed and hit.action == "need_confirm"):
         return _policy_failure(
@@ -957,8 +959,15 @@ def build_shell_tools(
     workspace_root: Path,
     tool_outputs_dir: Path,
     default_cwd: Path,
+    write_roots: list[Path] | None = None,
 ) -> list[BaseTool]:
-    """按 profile 注入超时上限，返回 [Shell]。"""
+    """按 profile 注入超时上限，返回 [Shell]。
+
+    `write_roots` 是 R8 的可写根，默认只认 `workspace_root`。装配器统一传
+    `settings.write_root_paths`（D 盘 + C 盘工具链 scratch），与 fs 工具的写根同源，
+    避免同一路径 fs 能写、Shell 却要确认。仓库目录的 deny 由 `is_forbidden` 负责，
+    优先于这里放行。
+    """
     if profile not in ("router", "worker"):
         raise ValueError(f"未知 profile: {profile}")
 
@@ -1009,7 +1018,8 @@ def build_shell_tools(
           cwd_forbidden，不执行命令；盘符根与助手仓库目录仍允许作为 cwd。
         - 规则层（§12.3.1）：磁盘级破坏、递归删除根/用户目录、提权、下载|执行、
           凭据外泄 → 直接拒绝，返回 denied_by_rule（R1/R2/R5/R6/R7），不重试；
-          关机重启、注册表/服务/计划任务、工作区外写删 → 返回 need_confirm
+          写入助手仓库目录 → 直接拒绝（R8）；关机重启、注册表/服务/计划任务、
+          可写根（D 盘 + C 盘工具链 scratch）之外的写删 → 返回 need_confirm
           （R3/R4/R8）；只有在用户明确同意后，才可带 confirmed=true 重试一次。
         - 超时用 `taskkill /F /T` + `TerminateJobObject` 双保险杀整棵进程树，不会留下后台进程。
         - 输出超过 2000 行或 64 KB（任一）时，完整内容写
@@ -1032,6 +1042,7 @@ def build_shell_tools(
             default_timeout_ms=default_timeout_ms,
             tool_outputs_dir=outputs_dir,
             workspace_root=Path(workspace_root).expanduser(),
+            write_roots=write_roots,
             confirmed=bool(confirmed),
             background=bool(background),
         )

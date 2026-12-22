@@ -35,24 +35,26 @@ def build_router(
 ):
     tools = [build_reply_user_tool(bus=outbox, redis_client=redis_client)]
     tools.extend(build_session_tools(session_service))
-    # tool_root 是工具访问根（本机 D:\）；workspace_root 只是默认项目目录/落脚点。
+    # 读不受限；写只允许 settings.write_root_paths（D 盘 + C 盘工具链 scratch），
+    # 助手仓库目录由规则层 deny。fs 与 Shell 用同一份写根。
     workspace = settings.workspace_root
-    tool_root = settings.tool_root_path
+    write_roots = settings.write_root_paths
     tools.extend(
         build_fs_tools(
             workspace_root=workspace,
             tool_outputs_dir=settings.tool_outputs_dir,
-            read_roots=[tool_root, *settings.readonly_root_paths, settings.inbox_dir],
-            write_roots=[tool_root],
+            read_unrestricted=True,
+            write_roots=write_roots,
             scan_timeout_s=settings.fs_scan_timeout_s,
         )
     )
     tools.extend(
         build_shell_tools(
             profile="router",
-            workspace_root=tool_root,
+            workspace_root=settings.write_root_path,
             tool_outputs_dir=settings.tool_outputs_dir,
             default_cwd=workspace,
+            write_roots=write_roots,
         )
     )
     # 上下文管理全被动（压缩/折叠由中间件自动处理），不再暴露主动 new_context 工具。

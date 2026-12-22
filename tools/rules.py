@@ -27,9 +27,8 @@ Action = Literal["deny", "need_confirm"]
 # 即使 workspace_root 里也一律拒绝。不要把它做成配置项。
 # 盘符根只禁"根本身"（否则整块 C: 都不可用，配置 `D:\` 也会被误伤）。
 #
-# 另有一层"源码保护"（`is_source_path`）：助手自身仓库里的**代码与配置**不可写、
-# 不可删；但仓库里的其他数据（logs/、临时文件、dist/、.workbuddy/ 等）不设硬限，
-# 与 workspace_root 里别的位置一样对待。红线是"别改源码"，不是"仓库不许碰"。
+# 另有一层"仓库保护"（`is_forbidden` 里的 `repo_root()` 子树）：助手自身仓库整棵目录
+# 都不可写、不可删——红线是"仓库整个不许碰"，不再区分源码与产物。
 FORBIDDEN_EXACT: tuple[str, ...] = ("C:\\", "/")
 FORBIDDEN_SUBTREES: tuple[str, ...] = (
     "C:\\Windows",
@@ -54,7 +53,7 @@ MAX_BATCH_FILES = 10
 
 
 class PathForbidden(ValueError):
-    """路径落在禁区（系统目录或助手源码）：任何写入/删除都必须拒绝。"""
+    """路径落在禁区（系统目录或助手仓库）：任何写入/删除都必须拒绝。"""
 
     error_class = "path_forbidden"
 
@@ -195,19 +194,41 @@ def is_cwd_forbidden(path: str | Path) -> bool:
     return any(_is_under(resolved, root) for root in forbidden_roots())
 
 
+def default_scratch_roots() -> list[Path]:
+    """工具链会写的 C 盘 scratch 目录（写就放行，不进 need_confirm）。
+
+    2026-12-22 定口径：`%TEMP%`（`AppData\\Local\\Temp`）、pip 缓存、npm 缓存。
+    这些路径随机器/环境变量变化，所以按运行时取值，不写死盘符。
+    """
+    roots = [_resolved(tempfile.gettempdir())]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        roots.extend(
+            [
+                _resolved(Path(local) / "pip" / "Cache"),
+                _resolved(Path(local) / "npm-cache"),
+            ]
+        )
+    return [root for root in roots if root is not None]
+
+
 def is_forbidden(path: str | Path) -> bool:
-    """路径是否不可写/不可删：系统禁区（盘符根精确判、目录按子树判）+ 仓库源码。
+    """路径是否不可写/不可删：系统禁区 + 助手仓库整目录。
 
-    仓库里只有**源码**受保护（`is_source_path`）；同一仓库内的 logs、临时文件、
-    构建产物照常可写，不做硬限制。
+    禁区（盘符根精确判、目录按子树判）永远不可写；**助手仓库整棵树**（`repo_root()`）
+    都不可写、不可删——包括仓库里的 logs、dist 等产物目录，避免模型改动自身运行代码。
+    可写根（默认 D 盘）只负责"允许写哪里"，仓库的 deny 在这里、优先于可写根放行。
 
-    例外：系统临时目录（`%TEMP%`，位于 AppData 之下）是约定的 scratch 区，不算禁区。
+    例外：C 盘工具链 scratch（`%TEMP%`、pip/npm 缓存，见 `default_scratch_roots`）
+    属于约定可写区，不算禁区。
     """
     resolved = _resolved(path)
     if resolved is None:
         return False
-    temp_dir = _resolved(tempfile.gettempdir())
-    if temp_dir is not None and _is_under(resolved, temp_dir):
+    repo = repo_root()
+    if repo is not None and _is_under(resolved, repo):
+        return True
+    if any(_is_under(resolved, root) for root in default_scratch_roots()):
         return False
     if any(resolved == root for root in forbidden_exact_roots()):
         return True
@@ -816,8 +837,8 @@ def _hit_r8(
             return RuleHit(
                 "R8",
                 "deny",
-                "该命令会写入禁区（系统目录或助手源码），已被策略拒绝。",
-                "系统目录与助手源码只允许读；要改代码请在工作区另建副本。",
+                "该命令会写入禁区（系统目录或助手仓库），已被策略拒绝。",
+                "系统目录与助手仓库只允许读；要改代码请在可写根里另建副本。",
             )
     # 2) 镜像/清空：目标落在盘符根、家目录或个人目录，等价于递归删除，拒绝。
     if purge is not None:
@@ -862,7 +883,8 @@ def check_command_rules(
 
     拒绝类（R1/R2/R5/R6/R7，以及 R8 命中禁区的写入）优先于确认类（R3/R4 与 R8 的
     越界写）：同一条命令里既有危险动作又有待确认动作时，直接拒绝，避免"部分执行"。
-    `write_roots` 是可玩耍区（默认 `[workspace_root]`），R8 以它为界判越界写。
+    `write_roots` 是可玩耍区（默认 `[workspace_root]`），R8 以它为界判越界写；
+    仓库目录的 deny 在第 1 步（`is_forbidden`），**优先于**可写根放行。
     """
     if not command or not command.strip():
         return None

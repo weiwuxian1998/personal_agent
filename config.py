@@ -111,12 +111,11 @@ class Settings(BaseSettings):
 
     # ---------- 运行目录（与代码分离，文档 §2.3） ----------
     data_dir: Path = Path.home() / ".assistant"
-    # workspace_root 是默认落脚点/项目目录，不是安全边界：从零开始的任务在这里
-    # 新建项目子目录；已有项目则直接去项目真实目录。
-    workspace_root: Path = Path.home() / "assistant-workspace"
-    # tool_root 是文件/Shell 工具的访问根。留空 = 仅 workspace_root；
-    # 本机要放开整个 D 盘时设 TOOL_ROOT=D:\。
-    tool_root: str = ""
+    # workspace_root 是默认落脚点/项目目录（默认在 D 盘，与 DATA_DIR 分开）。
+    workspace_root: Path = Path("D:/assistant-workspace")
+    # write_root 是文件/Shell 工具的**唯一**可写根（读不受限）；默认整块 D 盘。
+    # 助手仓库目录即使位于可写根内也一律拒绝写入（见 tools/rules.py 的 is_forbidden）。
+    write_root: str = "D:\\"
     # worker 进程入口；默认用当前解释器（必须是 conda env `feishu`）
     worker_python: str = ""
 
@@ -214,11 +213,8 @@ class Settings(BaseSettings):
     log_rotate_check_s: int = 60
 
     # ---------- 文件区域（§7.1 / B3）----------
-    # workspace_root 是默认项目/事务目录；tool_root 才是工具访问边界（留空=workspace_root）。
-    # 本机设 TOOL_ROOT=D:\ 后，整个 D 盘可读写，workspace_root 仍只作为新建项目的默认落脚点。
-    # 只读区：默认用户主目录下的 Desktop / Downloads / Documents；可增删（相对名或绝对路径）。
-    # 写/删一律拒绝，只有 Read/Glob/Grep 能进去。
-    readonly_roots: list[str] = []
+    # 读：本机所有文件都可读，不再维护只读白名单。
+    # 写：只允许 write_root（默认 D 盘）之内；仓库目录由规则层拒绝。
 
     # ---------- CUA（§8，纯视觉单屏） ----------
     # 浏览器内核**唯一**配置点。留空 = 自动探测 PATH / 常见安装位置；
@@ -237,27 +233,20 @@ class Settings(BaseSettings):
 
     # ---------- 派生路径 ----------
     @property
-    def tool_root_path(self) -> Path:
-        """文件/Shell 工具的访问根；未配置时退回 workspace_root。"""
-        raw = str(self.tool_root or "").strip()
-        if not raw:
-            return self.workspace_root
-        return _expand_path(raw)
+    def write_root_path(self) -> Path:
+        """文件/Shell 工具的主可写根（读不受限）；默认整个 D 盘。"""
+        return _expand_path(self.write_root or "D:\\")
 
     @property
-    def readonly_root_paths(self) -> list[Path]:
-        """只读区列表（真实绝对路径）；飞书附件目录由调用方另外追加。"""
-        items = self.readonly_roots or ["Desktop", "Downloads", "Documents"]
-        roots: list[Path] = []
-        for item in items:
-            path = Path(item).expanduser()
-            if not path.is_absolute():
-                path = Path.home() / item
-            try:
-                roots.append(path.resolve())
-            except OSError:
-                roots.append(path.absolute())
-        return roots
+    def write_root_paths(self) -> list[Path]:
+        """可写根全集：主可写根 + C 盘工具链 scratch（%TEMP%、pip/npm 缓存）。
+
+        fs 与 Shell 都用这一份，避免"一个能写、另一个要确认"。C 盘其余位置
+        以及助手仓库目录都不在这里，写操作按规则层处理（仓库 deny、其余需确认）。
+        """
+        from tools.rules import default_scratch_roots
+
+        return [self.write_root_path, *default_scratch_roots()]
 
     @property
     def router_dir(self) -> Path:

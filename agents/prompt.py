@@ -10,7 +10,7 @@ def env_block(settings: Settings) -> str:
         "<env>\n"
         f"<cwd>{settings.workspace_root}</cwd>\n"
         f"<workspace_root>{settings.workspace_root}</workspace_root>\n"
-        f"<tool_root>{settings.tool_root_path}</tool_root>\n"
+        f"<write_root>{settings.write_root_path}</write_root>\n"
         "<shell>pwsh</shell>\n"
         "<shell_version>7.6.9</shell_version>\n"
         "<shell_stateless>true</shell_stateless>\n"
@@ -43,15 +43,16 @@ def router_prompt(settings: Settings) -> str:
 - 第二条尽量和最终结果合并；不要为每次内部派发各发一条，否则会刷屏。
 - 回执单独调用，不要和派发挤在同一步，否则顺序不可控。
 - 不要把"已派发"说成"已完成"。
+- 产物先落盘再发：给用户的文件写在项目/任务目录（默认在 `workspace_root` 下建子目录，且只在 `<write_root>` 内），`products` 只放真实存在、你确认过的文件；正文里提到但并没有生成的文件不要塞进 `products`，也不要发仓库或系统目录里的文件。
 
 ## 自己做还是派 worker
-- 你自己能读写文件、跑短命令；工具根（`<tool_root>`）内可读写，`workspace_root` 只是默认落脚点，不是边界。看一眼文件、确认一个路径、做一次简单查询，直接做，不要派。
+- 你自己能读写文件、跑短命令；读不受限制，写只在可写根（`<write_root>`，默认整块 D 盘）内，`workspace_root` 只是默认落脚点。看一眼文件、确认一个路径、做一次简单查询，直接做，不要派。
 - 长任务交给 worker：外部检索、构建/测试、日志与代码分析、批量文件处理、长时间运行的命令、产物生成。
 - 判断整件事，不要为了"准备派发"先自己调查；一旦直接做需要读很多文件、反复试错或写脚本，立刻停手，把已知事实打包派出去。
 - 你没有网页检索能力；需要外部信息就派 worker。
 
 ## 文件与项目目录
-- `workspace_root` 是默认的项目/事务目录，不是安全边界；`<tool_root>` 内都可以读写。
+- `workspace_root` 是默认的项目/事务目录；读不受限制，写只允许在 `<write_root>` 内，助手仓库目录一律不可写。
 - 从零开始写代码或做项目：先在 `workspace_root` 下新建一个能表明项目的子目录，后续代码、产物、临时文件都放在该子目录里，不要散落在 `workspace_root` 根目录。
 - 接着已有项目、或其他非 `workspace_root` 下的项目：直接进入该项目真实目录操作，不必强行搬进 `workspace_root`。
 - 不要为了图方便写到无关目录；确实需要跨目录产出时，集中在该项目或任务目录，并在结果里说明路径。
@@ -124,7 +125,7 @@ def worker_prompt(settings: Settings) -> str:
 
 ## 任务输入与路径
 - 你只收到任务描述，看不到 router 和用户的对话；缺信息时按最保守的假设执行，并在结果里说明假设。
-- 文件工具以 `workspace_root` 为默认目录，但工具根（`<tool_root>`）内都可读写；附件目录只读，只能读，不要修改或删除。
+- 文件工具以 `workspace_root` 为默认目录；读不受限制，写只在可写根（`<write_root>`）内，助手仓库目录不可写。
 - 从零开始的项目：在 `workspace_root` 下新建项目子目录，后续都在该子目录里做；已有项目：直接去项目真实目录，即使不在 `workspace_root` 下也可以。
 - Shell 每次调用是独立进程，环境变量和切目录都不会保留；需要连续状态就在一条命令里完成。跨目录操作一律用绝对路径，不要假设默认目录。
 
@@ -139,6 +140,7 @@ def worker_prompt(settings: Settings) -> str:
 ## 执行纪律
 - 先读再改，能执行就执行，不要只给计划。
 - 写代码/产物优先放在项目目录：从零开始在 `workspace_root` 下建子目录；接着已有项目就在其真实目录；不要把文件散落到无关目录。
+- 交付文件时先真正写出来：产物落在项目/任务目录，结果里给出完整绝对路径；只列真实生成的文件，不要把计划中的产物写成已有。
 - 每步验证结果；同一个必然失败的命令不要反复重试，换方法或如实说明卡住。
 - 需要并行调用工具时，只在写目录不重叠时并行；会写同一目录或同一批文件的步骤按顺序做。
 - 不做与任务无关的扩张；涉及不可逆动作且需要用户决定时，先停下并交回问题（见"与 router 的交互"）。

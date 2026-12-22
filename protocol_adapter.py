@@ -846,7 +846,7 @@ def create_app() -> FastAPI:
             Path(settings.inbox_dir).resolve(),
             Path(settings.tool_outputs_dir).resolve(),
             Path(settings.workers_dir).resolve(),
-            Path(settings.tool_root_path).resolve(),
+            Path(settings.data_dir).resolve(),
         ]
 
     def _under_allowed_root(target: Path, roots: list[Path] | None = None) -> bool:
@@ -931,7 +931,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/files")
     async def api_file(path: str = Query(...), download: bool = False):
-        """只读文件访问：允许 workspace / inbox / tool_outputs / workers / tool_root 内的文件。
+        """只读文件访问：允许 workspace / inbox / tool_outputs / workers / DATA_DIR 内的文件。
 
         路径先 resolve 再判断前缀，符号链接逃逸也会被拒绝。返回原始文件（inline），
         浏览器可直接预览图片/PDF；文本类由前端 fetch 后渲染，HTML 由 sandbox iframe 加载。

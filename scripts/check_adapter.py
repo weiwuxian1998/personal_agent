@@ -94,6 +94,64 @@ def test_readonly_api() -> None:
         r = client.get("/api/watches")
         check("watches_ok", r.json().get("ok") is True)
 
+        # 产物可能在 workspace 之外（可写根内）：/api/files 必须放行
+        r = client.get("/api/files", params={"path": str(REPO_ROOT / "README.md")})
+        check("files_write_root_allowed", r.status_code == 200, f"got {r.status_code}")
+
+        # 文件浏览器：缺省列 workspace；传文件返回所在目录并带 focus；越界拒绝
+        r = client.get("/api/fs/list")
+        listing = r.json()
+        check("fs_list_default_ok", r.status_code == 200 and listing.get("ok") is True)
+        check(
+            "fs_list_default_workspace",
+            Path(str(listing.get("path", ""))).resolve() == Path(pa.settings.workspace_root).resolve(),
+        )
+        check(
+            "fs_list_entries_shape",
+            isinstance(listing.get("entries"), list)
+            and all(all(k in e for k in ("name", "path", "is_dir")) for e in listing["entries"][:5]),
+        )
+        target_file = (REPO_ROOT / "README.md").resolve()
+        r = client.get("/api/fs/list", params={"path": str(target_file)})
+        file_listing = r.json()
+        check(
+            "fs_list_file_focus",
+            file_listing.get("ok") is True
+            and Path(str(file_listing.get("focus", ""))) == target_file
+            and Path(str(file_listing.get("path", ""))) == target_file.parent,
+        )
+        r = client.get("/api/fs/list", params={"path": r"C:\Windows\win.ini"})
+        check("fs_list_outside_roots", r.status_code == 403, f"got {r.status_code}")
+        r = client.get("/api/fs/list", params={"path": str(REPO_ROOT / "no_such_file_xyz")})
+        check("fs_list_not_found", r.status_code == 404, f"got {r.status_code}")
+
+        # 在资源管理器中显示：只校验参数/范围；实际启动 Explorer 用桩替换，测试不弹窗口
+        called: list[Path] = []
+        original_reveal = pa.reveal_in_explorer
+        pa.reveal_in_explorer = lambda target: called.append(target)
+        try:
+            r = client.post("/api/reveal", json={"path": str(target_file)})
+            reveal = r.json()
+            check(
+                "reveal_file_ok",
+                r.status_code == 200 and reveal.get("ok") is True and reveal.get("kind") == "file",
+                f"got {r.status_code} {reveal}",
+            )
+            r = client.post("/api/reveal", json={"path": str(REPO_ROOT)})
+            check(
+                "reveal_directory_ok",
+                r.status_code == 200 and r.json().get("kind") == "directory",
+            )
+            check("reveal_passed_target", called == [target_file, REPO_ROOT.resolve()], str(called))
+            r = client.post("/api/reveal", json={})
+            check("reveal_missing_path", r.status_code == 400, f"got {r.status_code}")
+            r = client.post("/api/reveal", json={"path": r"C:\Windows\win.ini"})
+            check("reveal_outside_roots", r.status_code == 403, f"got {r.status_code}")
+            r = client.post("/api/reveal", json={"path": str(REPO_ROOT / "no_such_file_xyz")})
+            check("reveal_not_found", r.status_code == 404, f"got {r.status_code}")
+        finally:
+            pa.reveal_in_explorer = original_reveal
+
         # 网页发送端点存在；空消息必须在入队前被 400 拒绝，不能产生真实飞书消息
         r = client.post("/api/messages", json={"text": ""})
         check("messages_route_validates_empty", r.status_code == 400, f"got {r.status_code}")

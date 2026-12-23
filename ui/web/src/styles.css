@@ -1,4 +1,4 @@
-﻿/* 浅色主题：白底 / 细灰边框 / 黑色主按钮 / 大圆角 / 留白（参考 Codex web 的克制风格） */
+/* 浅色主题：白底 / 细灰边框 / 黑色主按钮 / 大圆角 / 留白（参考 Codex web 的克制风格） */
 :root {
   --bg: #ffffff;
   --bg-subtle: #f9f9f9;
@@ -202,6 +202,13 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   display: flex; align-items: center; gap: 8px; flex: none;
 }
 .panel-head .dim, .panel-head .small { font-weight: 400; }
+.head-btn {
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  height: 26px; padding: 0 9px; border: 1px solid var(--border);
+  border-radius: 7px; background: var(--bg); color: var(--text-2);
+  font-family: inherit; font-size: 11px; cursor: pointer;
+}
+.head-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
 .panel-body { flex: 1; overflow-y: auto; padding: 12px 14px; }
 /* 对话内容限制在可读列宽内，避免宽屏下消息铺满整行 */
 .chat-panel .panel-body { width: min(820px, 100%); margin: 0 auto; }
@@ -564,6 +571,51 @@ button.btn.primary:disabled { background: var(--text-3); border-color: var(--tex
   width: 52px; height: 52px; border-radius: 12px; background: var(--bg-subtle);
   border: 1px solid var(--border); color: var(--text-2); font-family: var(--mono);
   font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+/* ---------------- 右侧文件浏览器 ---------------- */
+.fb-toolbar { gap: 6px; flex-wrap: wrap; }
+.fb-path-form { flex: 1; min-width: 80px; display: flex; }
+.fb-path-input {
+  flex: 1; min-width: 0; height: 26px; padding: 2px 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--bg);
+  color: var(--text-2); font-size: 11px; font-family: var(--mono);
+}
+.fb-path-input:focus { outline: none; border-color: var(--border-strong); color: var(--text); }
+.fb-body { background: var(--bg); }
+.fb-tree { padding: 6px 0 12px; }
+.fb-row-wrap { display: flex; align-items: center; min-width: 0; }
+.fb-row-wrap.focus { background: var(--blue-bg); }
+.fb-row {
+  display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0;
+  box-sizing: border-box; border: 0; background: transparent; color: var(--text-2);
+  font-family: inherit; font-size: 12px; line-height: 1.4; text-align: left;
+  padding: 4px 4px 4px 6px; cursor: pointer;
+}
+.fb-row:hover { background: var(--bg-hover); color: var(--text); }
+.fb-row-wrap.focus .fb-row { color: var(--text); }
+.fb-row-reveal {
+  flex: none; width: 24px; height: 24px; margin-right: 4px; display: inline-flex;
+  align-items: center; justify-content: center; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-3); font-size: 13px; cursor: pointer;
+  opacity: .45; font-family: inherit;
+}
+.fb-row-wrap:hover .fb-row-reveal { opacity: 1; }
+.fb-row-reveal:hover { background: var(--bg-active); color: var(--text); }
+.fb-caret {
+  width: 10px; flex: none; display: inline-flex; justify-content: center;
+  font-size: 9px; color: var(--text-3); transition: transform .12s ease;
+}
+.fb-caret.open { transform: rotate(90deg); }
+.fb-icon { flex: none; display: inline-flex; color: var(--text-3); }
+.fb-icon svg { display: block; }
+.fb-row.dir .fb-icon { color: var(--blue); }
+.fb-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-size { flex: none; font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.fb-note { font-size: 11px; color: var(--text-3); padding: 4px 8px; }
+.fb-note.error { color: var(--red); }
+.fb-status-path {
+  max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-3); font-size: 11px;
 }
 .code-view {
   min-width: 100%; padding: 4px 0 16px; font-family: var(--mono);

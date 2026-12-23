@@ -110,10 +110,11 @@ class Settings(BaseSettings):
     web_search_timeout_s: float = 30.0
 
     # ---------- 运行目录（与代码分离，文档 §2.3） ----------
-    data_dir: Path = Path.home() / ".assistant"
+    data_dir: Path = Path("D:/assistant-data")
     # workspace_root 是默认落脚点/项目目录（默认在 D 盘，与 DATA_DIR 分开）。
     workspace_root: Path = Path("D:/assistant-workspace")
-    # write_root 是文件/Shell 工具的**唯一**可写根（读不受限）；默认整块 D 盘。
+    # write_root 是文件/Shell 工具的主可写根（读不受限）；默认整块 D 盘。
+    # 默认 DATA_DIR 位于 D 盘内，因此记忆整理 worker 写 memory/、router 写 notes/ 天然在可写根内。
     # 助手仓库目录即使位于可写根内也一律拒绝写入（见 tools/rules.py 的 is_forbidden）。
     write_root: str = "D:\\"
     # worker 进程入口；默认用当前解释器（必须是 conda env `feishu`）
@@ -243,10 +244,22 @@ class Settings(BaseSettings):
 
         fs 与 Shell 都用这一份，避免"一个能写、另一个要确认"。C 盘其余位置
         以及助手仓库目录都不在这里，写操作按规则层处理（仓库 deny、其余需确认）。
+        默认 DATA_DIR 在 D 盘、位于主可写根之内，无需单独加入。
         """
         from tools.rules import default_scratch_roots
 
-        return [self.write_root_path, *default_scratch_roots()]
+        roots = [self.write_root_path, *default_scratch_roots()]
+        unique: list[Path] = []
+        seen: set[Path] = set()
+        for item in roots:
+            try:
+                resolved = item.resolve()
+            except OSError:
+                resolved = item
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(resolved)
+        return unique
 
     @property
     def router_dir(self) -> Path:

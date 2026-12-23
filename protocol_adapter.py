@@ -16,7 +16,9 @@ gateway/router/worker 的行为。
 REST（全部 /api 前缀）：
   GET  /api/status                 机器人/网关/router/stream 状态快照
   POST /api/messages               网页发送：入队 router + 飞书镜像（写入口）
-  GET  /api/files?path=&download=  只读文件预览/下载（workspace/inbox/tool_outputs/workers）
+  GET  /api/files?path=&download=  只读文件预览/下载（workspace/inbox/tool_outputs/workers/DATA_DIR/write_root）
+  GET  /api/fs/list?path=          文件浏览器列目录（缺省 workspace_root；传文件则返回所在目录）
+  POST /api/reveal                 在 Windows 资源管理器中显示文件/目录（文件会被选中）
   GET  /api/sessions               worker 会话列表（SQLite + task.json + pid 存活）
   GET  /api/sessions/{id}          会话详情 + checkpoint 消息（分页，从尾部往前）
   GET  /api/sessions/{id}/log      worker 日志尾部
@@ -49,6 +51,7 @@ import binascii
 import contextlib
 import json
 import logging
+import os
 import re
 import secrets
 import sqlite3
@@ -105,6 +108,126 @@ _ROLE_BY_TYPE = {
     "system": "system",
     "function": "tool",
 }
+
+
+def _explorer_window_titles() -> dict[int, str]:
+    """枚举资源管理器窗口（CabinetWClass）的 HWND → 标题；非 Windows/失败返回空。"""
+    if os.name != "nt":
+        return {}
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        get_class = user32.GetClassNameW
+        get_class.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        get_title = user32.GetWindowTextW
+        get_title.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        windows: dict[int, str] = {}
+        class_buf = ctypes.create_unicode_buffer(64)
+        title_buf = ctypes.create_unicode_buffer(512)
+
+        def _callback(hwnd, _lparam):
+            if not hwnd:
+                return True
+            get_class(hwnd, class_buf, len(class_buf))
+            if class_buf.value == "CabinetWClass":
+                get_title(hwnd, title_buf, len(title_buf))
+                windows[int(hwnd)] = title_buf.value
+            return True
+
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        enum_windows = user32.EnumWindows
+        enum_windows.argtypes = [callback_type, wintypes.LPARAM]
+        enum_windows.restype = wintypes.BOOL
+        enum_windows(callback_type(_callback), 0)
+        return windows
+    except Exception:  # noqa: BLE001
+        logger.debug("枚举资源管理器窗口失败", exc_info=True)
+        return {}
+
+
+def _activate_explorer_window(before: dict[int, str], folder_title: str) -> None:
+    """等待资源管理器窗口出现，把它恢复并切到前台。
+
+    后台进程直接拉起 explorer 时，窗口可能被浏览器压在后面（Windows 前台锁）；
+    这里用 ShowWindow + AttachThreadInput + Alt 键组合尽量把它弹到前面。
+    """
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+        deadline = time.monotonic() + 4.0
+        hwnd = 0
+        while time.monotonic() < deadline:
+            windows = _explorer_window_titles()
+            new = [h for h in windows if h not in before]
+            if new:
+                matches = [h for h in new if folder_title and windows[h] == folder_title]
+                hwnd = matches[0] if matches else new[0]
+                break
+            if folder_title:
+                matches = [h for h, title in windows.items() if title == folder_title]
+                if matches:
+                    hwnd = matches[0]
+                    break
+            time.sleep(0.1)
+        if not hwnd:
+            return
+        user32.ShowWindow(wintypes.HWND(hwnd), 9)  # SW_RESTORE
+        VK_MENU = 0x12
+        user32.keybd_event(VK_MENU, 0, 0, 0)
+        try:
+            fg = user32.GetForegroundWindow()
+            fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            cur_tid = kernel32.GetCurrentThreadId()
+            attached = False
+            if fg_tid and cur_tid and fg_tid != cur_tid:
+                attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            try:
+                user32.SetForegroundWindow(wintypes.HWND(hwnd))
+            finally:
+                if attached:
+                    user32.AttachThreadInput(cur_tid, fg_tid, False)
+        finally:
+            user32.keybd_event(VK_MENU, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
+    except Exception:  # noqa: BLE001
+        logger.warning("激活资源管理器窗口失败", exc_info=True)
+
+
+def reveal_in_explorer(target: Path) -> None:
+    """在 Windows 资源管理器中显示目录/文件，并异步把窗口切到前台。
+
+    文件用 `/select,` 选中；仅供本机适配器调用，路径已由调用方做允许根校验。
+    """
+    if os.name != "nt":
+        raise RuntimeError("仅支持 Windows 资源管理器")
+    before = _explorer_window_titles()
+    if target.is_dir():
+        subprocess.Popen(["explorer.exe", str(target)])
+        folder_title = target.name
+    else:
+        subprocess.Popen(f'explorer.exe /select,"{target}"')
+        folder_title = target.parent.name
+    threading.Thread(
+        target=_activate_explorer_window,
+        args=(before, folder_title),
+        name="reveal-explorer",
+        daemon=True,
+    ).start()
 
 
 def _stream_alias(key: str) -> str:
@@ -859,6 +982,8 @@ def create_app() -> FastAPI:
             Path(settings.tool_outputs_dir).resolve(),
             Path(settings.workers_dir).resolve(),
             Path(settings.data_dir).resolve(),
+            # 可写根全集（主可写根 + C 盘 scratch）：项目产物可能落在 workspace 之外
+            *settings.write_root_paths,
         ]
 
     def _under_allowed_root(target: Path, roots: list[Path] | None = None) -> bool:
@@ -941,9 +1066,88 @@ def create_app() -> FastAPI:
             "size": target.stat().st_size,
         }
 
+    @app.get("/api/fs/list")
+    async def api_fs_list(path: str | None = None) -> Any:
+        """文件浏览器：列出目录内容（缺省 workspace_root；传文件时返回其所在目录并带 focus）。
+
+        路径须落在 /api/files 的允许根内；先 resolve 再判断前缀，符号链接逃逸会被拒绝。
+        目录项按「目录在前、名称不区分大小写」排序，单次最多 1000 项。
+        """
+        raw = Path(str(path)).expanduser() if path else Path(settings.workspace_root)
+        if not raw.is_absolute():
+            raw = Path(settings.workspace_root) / raw
+        try:
+            target = raw.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return JSONResponse(
+                {"ok": False, "error": "not_found", "message": f"路径不存在: {raw}", "path": str(raw)},
+                status_code=404,
+            )
+        if not _under_allowed_root(target):
+            return JSONResponse(
+                {"ok": False, "error": "path_outside_roots", "message": "路径不在允许的范围内", "path": str(target)},
+                status_code=403,
+            )
+        focus = ""
+        if target.is_file():
+            focus = str(target)
+            target = target.parent
+        if not target.is_dir():
+            return JSONResponse(
+                {"ok": False, "error": "not_a_directory", "message": "该路径不是目录", "path": str(target)},
+                status_code=404,
+            )
+
+        def _scan() -> tuple[list[dict[str, Any]], bool]:
+            entries: list[dict[str, Any]] = []
+            truncated = False
+            with os.scandir(target) as iterator:
+                for item in iterator:
+                    if len(entries) >= 1000:
+                        truncated = True
+                        break
+                    try:
+                        is_dir = item.is_dir()
+                        st = item.stat()
+                    except OSError:
+                        continue
+                    entries.append(
+                        {
+                            "name": item.name,
+                            "path": item.path,
+                            "is_dir": bool(is_dir),
+                            "size": 0 if is_dir else st.st_size,
+                            "mtime": st.st_mtime,
+                        }
+                    )
+            entries.sort(key=lambda entry: (not entry["is_dir"], entry["name"].lower()))
+            return entries, truncated
+
+        try:
+            entries, truncated = await asyncio.to_thread(_scan)
+        except OSError as exc:
+            return JSONResponse(
+                {"ok": False, "error": "list_failed", "message": str(exc), "path": str(target)},
+                status_code=500,
+            )
+        parent_path = target.parent
+        parent = (
+            str(parent_path)
+            if parent_path != target and _under_allowed_root(parent_path)
+            else None
+        )
+        return {
+            "ok": True,
+            "path": str(target),
+            "parent": parent,
+            "focus": focus,
+            "entries": entries,
+            "truncated": truncated,
+        }
+
     @app.get("/api/files")
     async def api_file(path: str = Query(...), download: bool = False):
-        """只读文件访问：允许 workspace / inbox / tool_outputs / workers / DATA_DIR 内的文件。
+        """只读文件访问：允许 workspace / inbox / tool_outputs / workers / DATA_DIR / write_root 内的文件。
 
         路径先 resolve 再判断前缀，符号链接逃逸也会被拒绝。返回原始文件（inline），
         浏览器可直接预览图片/PDF；文本类由前端 fetch 后渲染，HTML 由 sandbox iframe 加载。
@@ -967,6 +1171,44 @@ def create_app() -> FastAPI:
             filename=target.name,
             content_disposition_type="attachment" if download else "inline",
         )
+
+    @app.post("/api/reveal")
+    async def api_reveal(payload: dict = Body(...)) -> dict:
+        """在 Windows 资源管理器里显示文件/目录（文件会被选中），方便直接复制文件本身。"""
+        raw = str((payload or {}).get("path") or "").strip()
+        if not raw:
+            return JSONResponse(
+                {"ok": False, "error": "missing_path", "message": "缺少 path"}, status_code=400
+            )
+        raw_path = Path(raw).expanduser()
+        if not raw_path.is_absolute():
+            raw_path = Path(settings.workspace_root) / raw_path
+        try:
+            target = raw_path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return JSONResponse(
+                {"ok": False, "error": "not_found", "message": f"路径不存在: {raw_path}", "path": str(raw_path)},
+                status_code=404,
+            )
+        if not _under_allowed_root(target):
+            return JSONResponse(
+                {"ok": False, "error": "path_outside_roots", "message": "路径不在允许的范围内", "path": str(target)},
+                status_code=403,
+            )
+        if not (target.is_file() or target.is_dir()):
+            return JSONResponse(
+                {"ok": False, "error": "not_a_file_or_dir", "message": "该路径既不是文件也不是目录", "path": str(target)},
+                status_code=404,
+            )
+        try:
+            reveal_in_explorer(target)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("打开资源管理器失败 path=%s: %s", target, exc)
+            return JSONResponse(
+                {"ok": False, "error": "reveal_failed", "message": str(exc), "path": str(target)},
+                status_code=500,
+            )
+        return {"ok": True, "path": str(target), "kind": "directory" if target.is_dir() else "file"}
 
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket) -> None:

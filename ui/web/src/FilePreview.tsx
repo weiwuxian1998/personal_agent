@@ -3,6 +3,8 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { fileKind, fileName, fileUrl, shortId } from "./lib.js";
 import { WorkerTabPane } from "./Workers.js";
+import FileBrowser, { type BrowserTarget } from "./FileBrowser.js";
+import { FILE_BROWSER_REF } from "./lib.js";
 
 type ViewMode = "rendered" | "source" | "table";
 
@@ -161,21 +163,34 @@ export default function FilePreview({
   refs,
   active,
   workerTitles,
+  browserTarget,
   onSelect,
   onClose,
   onQuote,
   onQuoteClear,
+  onOpenFile,
+  onReveal,
+  onRevealInExplorer,
+  onOpenBrowser,
+  onBrowserNavigate,
 }: {
   refs: string[];
   active: string;
   workerTitles?: Record<string, string>;
+  browserTarget?: BrowserTarget | null;
   onSelect: (ref: string) => void;
   onClose: (ref: string) => void;
   onQuote: (quote: FileQuote) => void;
   onQuoteClear: () => void;
+  onOpenFile?: (path: string) => void;
+  onReveal?: (path: string) => void;
+  onRevealInExplorer?: (path: string) => void;
+  onOpenBrowser?: () => void;
+  onBrowserNavigate?: (path: string) => void;
 }) {
   const path = active;
   const workerTab = isWorkerRef(path);
+  const browserTab = path === FILE_BROWSER_REF;
   const kind = fileKind(path);
   const name = fileName(path);
   const src = fileUrl(path);
@@ -345,9 +360,15 @@ export default function FilePreview({
             }}
             title={item}
           >
-            <span className="file-tab-icon">{isWorkerRef(item) ? "WK" : tabBadge(item)}</span>
+            <span className="file-tab-icon">
+              {isWorkerRef(item) ? "WK" : item === FILE_BROWSER_REF ? "DIR" : tabBadge(item)}
+            </span>
             <span className="file-tab-name">
-              {isWorkerRef(item) ? workerTitles?.[item] || shortId(item) : fileName(item)}
+              {isWorkerRef(item)
+                ? workerTitles?.[item] || shortId(item)
+                : item === FILE_BROWSER_REF
+                  ? "文件浏览器"
+                  : fileName(item)}
             </span>
             <button
               type="button"
@@ -363,16 +384,56 @@ export default function FilePreview({
           </div>
         ))}
         <span className="spacer" />
-        {!workerTab && <a className="file-icon-btn" href={fileUrl(path, true)} title="下载当前文件">↓</a>}
+        {onOpenBrowser && (
+          <button
+            type="button"
+            className="file-icon-btn"
+            title="打开文件浏览器"
+            aria-label="打开文件浏览器"
+            onClick={onOpenBrowser}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h5l2 2H19.5A1.5 1.5 0 0 1 21 9.5v9A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5z" />
+            </svg>
+          </button>
+        )}
+        {!workerTab && !browserTab && <a className="file-icon-btn" href={fileUrl(path, true)} title="下载当前文件">↓</a>}
       </div>
 
       {workerTab ? (
         <WorkerTabPane id={path} />
+      ) : browserTab ? (
+        <FileBrowser
+          target={browserTarget}
+          onNavigate={onBrowserNavigate}
+          onOpenFile={(file) => onOpenFile?.(file)}
+          onRevealInExplorer={onRevealInExplorer}
+        />
       ) : (
         <>
           <div className="file-panel-toolbar">
             <span className="mono file-panel-path" title={path}>{path}</span>
             <span className="spacer" />
+            {onReveal && (
+              <button
+                type="button"
+                className="file-tool-btn"
+                title="在文件浏览器中定位此文件所在目录"
+                onClick={() => onReveal(path)}
+              >
+                定位
+              </button>
+            )}
+            {onRevealInExplorer && (
+              <button
+                type="button"
+                className="file-tool-btn"
+                title="在 Windows 资源管理器中显示（可直接复制文件）"
+                onClick={() => onRevealInExplorer(path)}
+              >
+                资源管理器
+              </button>
+            )}
             {canToggle && (
               <div className="file-segment">
                 {isDelimited ? (

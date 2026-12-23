@@ -107,9 +107,9 @@ copy .env.example .env
 | `LLM_API_KEY` | 不需要 | 必填 | DeepSeek key；`LLM_BASE_URL` / `LLM_MODEL` 默认即可 |
 | `LLM_THINKING_DISABLED` | 可选 | 可选 | `true` 关闭思考；`false` 开启，reasoning_content 会显示在 Router/Worker 消息和日志 |
 | `DEEPSEEK_SEARCH_API_KEY` | 不需要 | 可选 | WebSearch/WebFetch 专用（与 LLM key 物理隔离）；不填则返回 `not_configured`，不影响其它功能 |
-| `DATA_DIR` | 可选 | 可选 | 运行数据根目录，默认 `%USERPROFILE%\.assistant`（SQLite、日志、收件箱） |
-| `WORKSPACE_ROOT` | 可选 | 可选 | 默认项目/事务目录，默认 `%USERPROFILE%\assistant-workspace` |
-| `TOOL_ROOT` | 可选 | 可选 | 文件/Shell 工具访问根；留空 = `WORKSPACE_ROOT`；本机整盘放开可设 `D:\` |
+| `DATA_DIR` | 可选 | 可选 | 运行数据根目录，默认 `D:\assistant-data`（SQLite、日志、收件箱） |
+| `WORKSPACE_ROOT` | 可选 | 可选 | 默认项目/事务目录，默认 `D:\assistant-workspace` |
+| `WRITE_ROOT` | 可选 | 可选 | 文件/Shell 工具主可写根（读不受限），默认 `D:\`；助手仓库目录始终不可写 |
 
 其余字段保持 `.env.example` 默认值即可。凭证也可放仓库外：设环境变量 `ASSISTANT_ENV_FILE` 指向该文件。
 
@@ -145,7 +145,7 @@ python protocol_adapter.py
 - `GET /` 返回控制台页面（总览 / Router 上下文 / Workers / 定时四个页签）。若 dist 未构建，返回 JSON 占位说明。
 - 全新部署没有历史数据时各页显示空态，属正常。
 
-控制台默认只读：SQLite 以 `mode=ro` 打开，Redis 除 `POST /api/messages` 外不写。总览页的对话框支持网页发送：消息会进入 router，并调用飞书 API 发一条 `【网页】` 镜像到当前会话，手机端也能看到；助理回复继续由 gateway 推送。输入框会随内容自动增高；直接从资源管理器粘贴文件会保存到 `WORKSPACE_ROOT/upload_files/<日期>/`，直接粘贴 `@D:\项目\文件.md` 或绝对路径则先校验本地文件，存在时只引用路径、不复制文件。助理回复里的本地文件、`products`、飞书附件和网页附件会显示为文件卡片，点击后在右侧分栏预览图片/PDF/音视频/文本；Markdown 渲染为正文，HTML 在 sandbox iframe 中加载原始文件。`GET /api/files` 的访问范围是 workspace、inbox、tool_outputs、workers 和 `TOOL_ROOT`。该接口**无鉴权**，请保持绑定 127.0.0.1，不要暴露公网。
+控制台默认只读：SQLite 以 `mode=ro` 打开，Redis 除 `POST /api/messages` 外不写。总览页的对话框支持网页发送：消息会进入 router，并调用飞书 API 发一条 `【网页】` 镜像到当前会话，手机端也能看到；助理回复继续由 gateway 推送。输入框会随内容自动增高；直接从资源管理器粘贴文件会保存到 `WORKSPACE_ROOT/upload_files/<日期>/`，直接粘贴 `@D:\项目\文件.md` 或绝对路径则先校验本地文件，存在时只引用路径、不复制文件。助理回复里的本地文件、`products`、飞书附件和网页附件会显示为文件卡片，点击后在右侧分栏预览图片/PDF/音视频/文本；Markdown 渲染为正文，HTML 在 sandbox iframe 中加载原始文件。右侧面板标签栏的文件夹按钮可打开文件浏览器（目录树懒加载、路径跳转、从文件页签「定位」到所在目录并高亮该文件）。文件预览工具栏和文件浏览器的「资源管理器」按钮会调起系统资源管理器并选中对应文件/打开当前目录（窗口会自动切到前台），文件浏览器每行右侧的 ↗ 可直接对单个文件执行同样操作，方便直接复制文件本身（`POST /api/reveal`）。`GET /api/files` 的访问范围是 workspace、inbox、tool_outputs、workers、DATA_DIR 和 `WRITE_ROOT` 及其 C 盘 scratch 目录（文件浏览器列出目录也沿用同一范围）。该接口**无鉴权**，请保持绑定 127.0.0.1，不要暴露公网。
 
 ### 2.7 （可选）完整飞书机器人
 
@@ -200,7 +200,7 @@ scripts/               gateway 运维脚本（Windows）+ 各模块验收脚本�
 docs/                  工程契约 / 运维手册 / 记忆设计 / CUA 调研 / 排查命令
 ```
 
-运行期数据不在仓库内：`DATA_DIR`（默认 `~/.assistant`：SQLite `db/assistant.db`、日志、inbox、workers）与 `WORKSPACE_ROOT`（助手唯一可写区）。
+运行期数据不在仓库内：`DATA_DIR`（默认 `D:\assistant-data`：SQLite `db/assistant.db`、日志、inbox、workers）与 `WORKSPACE_ROOT`（默认 `D:\assistant-workspace`：默认项目目录）；文件/Shell 的写范围由 `WRITE_ROOT`（默认 `D:\`）和 C 盘 toolchain scratch 决定。
 
 记忆层目录由 `memory/layout.py` 统一派生：素材/记账区在 memory 之外（`router/notes/`、`router/transcript/`、`router/ledger/`——素材不是记忆）；记忆区为 `memory/index.md`（≤200 行注入层）、`memory/threads/`、`memory/journal/`、`memory/scratch/`。设计详见 `docs/MEMORY_DESIGN.md`。
 

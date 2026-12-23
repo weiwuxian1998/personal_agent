@@ -7,7 +7,7 @@ import type {
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import type { SessionItem, StatusSnapshot, StreamEvent } from "@personal-assistant/client";
-import { client, compactPath, fileName, fmtTime, SESSION_STATUS_LABEL, shortId, userText } from "./lib.js";
+import { client, compactPath, FILE_BROWSER_REF, fileName, fmtTime, SESSION_STATUS_LABEL, shortId, userText } from "./lib.js";
 import FilePreview, { type FileQuote } from "./FilePreview.js";
 
 interface ChatFile { path: string; origin: "product" | "attachment" }
@@ -245,6 +245,9 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
   const [attachError, setAttachError] = useState("");
   const [panelRefs, setPanelRefs] = useState<string[]>([]);
   const [activeRef, setActiveRef] = useState<string | null>(null);
+  // 文件浏览器页签的位置：空串表示默认目录（workspace_root），seq 用于重复「定位」时强制重载
+  const [browserPath, setBrowserPath] = useState("");
+  const [browserSeq, setBrowserSeq] = useState(0);
   const preview = activeRef;
   const [previewRatio, setPreviewRatio] = useState(0.5);
   const [quoteComments, setQuoteComments] = useState<QuoteComment[]>([]);
@@ -289,13 +292,31 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     setSelText("");
   }
 
-  /** 助理复制渲染后的正文；用户消息没有 markdown，直接复制原文。 */
+  /**
+   * 助理复制渲染后的正文；用户消息没有 markdown，直接复制原文。
+   *
+   * 只能读挂载在文档里的节点 innerText：脱离文档的 clone 会按 textContent 处理，
+   * 段落/列表项/表格单元格之间不保留分隔符。这里把剔除后的 clone 放进屏外容器
+   * 挂载一次，读完立即移除，既拿到渲染文本又不闪动真实气泡。
+   */
   async function copyMessage(key: string, msg: ChatMsg, msgEl: Element | null) {
     const bubble = msgEl?.querySelector(".bubble") as HTMLElement | null;
-    // worker 入口不属于回复正文，复制前先摘掉，否则会把 worker 标题一并粘出去
-    const clone = bubble?.cloneNode(true) as HTMLElement | null;
-    clone?.querySelectorAll("[data-copy-skip]").forEach((node) => node.remove());
-    const raw = msg.role === "assistant" ? clone?.innerText ?? msg.text : msg.text;
+    let raw = msg.text;
+    if (msg.role === "assistant" && bubble) {
+      const clone = bubble.cloneNode(true) as HTMLElement;
+      // worker 入口与顶部引用块不属于回复正文，复制前一并摘掉
+      clone.querySelectorAll("[data-copy-skip], .quote-ref").forEach((node) => node.remove());
+      const host = document.createElement("div");
+      host.className = "chat-msg assistant copy-host";
+      host.style.cssText = "position:absolute;left:-10000px;top:0;width:900px;pointer-events:none;";
+      host.appendChild(clone);
+      document.body.appendChild(host);
+      try {
+        raw = clone.innerText;
+      } finally {
+        host.remove();
+      }
+    }
     const plain = raw.replace(/\u00a0/g, " ").trim();
     if (!plain) return;
     try {
@@ -419,6 +440,25 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
       window.open(path, "_blank", "noopener,noreferrer");
     } else {
       openPanel(path);
+    }
+  }
+
+  /** 打开文件浏览器；给了 path（文件或目录）时定位过去（文件会高亮并列出所在目录）。 */
+  function openBrowser(path?: string) {
+    if (path !== undefined) {
+      setBrowserPath(path);
+      setBrowserSeq((n) => n + 1);
+    }
+    openPanel(FILE_BROWSER_REF);
+  }
+
+  /** 在系统资源管理器中显示文件（选中）或目录，方便直接复制文件。 */
+  async function revealInExplorer(path: string) {
+    try {
+      const res = await client.reveal(path);
+      if (!res.ok) window.alert(res.message || res.error || "无法打开资源管理器");
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -721,6 +761,17 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               对话（网页 ↔ 飞书）
               <span className="badge green">可发送</span>
               <span className="spacer" />
+              <button
+                type="button"
+                className="head-btn"
+                title="打开文件浏览器"
+                onClick={() => openBrowser()}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h5l2 2H19.5A1.5 1.5 0 0 1 21 9.5v9A1.5 1.5 0 0 1 19.5 20h-15A1.5 1.5 0 0 1 3 18.5z" />
+                </svg>
+                文件浏览器
+              </button>
               <span className="dim small mono">{chatId ? `chat ${chatId.slice(-8)}` : "未绑定会话"}</span>
             </div>
             <div
@@ -890,10 +941,16 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               refs={panelRefs}
               active={preview}
               workerTitles={workerTitles}
+              browserTarget={{ path: browserPath, seq: browserSeq }}
               onSelect={setActiveRef}
               onClose={closePanel}
               onQuote={handleFileQuote}
               onQuoteClear={() => setSelComment(null)}
+              onOpenFile={openFile}
+              onReveal={openBrowser}
+              onRevealInExplorer={revealInExplorer}
+              onOpenBrowser={() => openBrowser()}
+              onBrowserNavigate={setBrowserPath}
             />
           </>
         )}

@@ -95,7 +95,7 @@ _READ_HINT = "路径无法解析或不在允许的读根内（相对路径按 wo
 _READONLY_HINT = "附件目录只读；把产出写到 workspace_root 内，附件仅用于读取。"
 _FORBIDDEN_HINT = (
     "系统目录（C:\\Windows、AppData、Program Files 等）与助手仓库整棵目录属于硬禁区，写入/删除一律拒绝；"
-    "可写根默认是 D 盘，C 盘只有 %TEMP%、pip/npm 缓存放行。"
+    "可写根由配置决定，C 盘仅 %TEMP%、pip/npm 缓存放行。"
 )
 
 
@@ -321,7 +321,7 @@ def build_fs_tools(
 
     参数均由装配器注入（`tools.yaml` 里的 `{workspace_root}` / `{tool_outputs_dir}`）。
     - `write_roots`（可写根）：读写删都以它为界，默认只有 `workspace_root`；
-      装配器传 `[settings.write_root_path]`（默认整块 D 盘），与 Shell 的 write_roots 同源；
+      装配器传 `settings.write_root_paths`（主可写根 + C 盘 scratch），与 Shell 同源；
     - `read_unrestricted`：读不受白名单限制（本机所有文件可读）；为 False 时仍按
       `workspace_root + read_roots` 白名单读（脚本自测用）；
     - `read_roots`（只读白名单）：仅 `read_unrestricted=False` 时有意义，Read/Glob/Grep

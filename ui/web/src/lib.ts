@@ -7,6 +7,9 @@ export const client = new AssistantClient();
 
 const MAX_EVENTS = 400;
 
+/** 右侧面板里「文件浏览器」页签的保留 ref（不是真实文件路径）。 */
+export const FILE_BROWSER_REF = "__file_browser__";
+
 export interface AssistantState {
   status: StatusSnapshot | null;
   events: StreamEvent[];

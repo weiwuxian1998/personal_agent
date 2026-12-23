@@ -8,7 +8,7 @@ import type {
   ClientFrame, ContextPage, EventsResponse, ListResponse,
   LogResponse, PageOpts, ScheduleItem, ServerFrame, SessionsPage,
   SessionDetail, StatusSnapshot, StreamEvent, TurnRecord, InboxRecord, WatchItem,
-  SendMessageResponse, UploadResponse, LocalFileResponse,
+  SendMessageResponse, UploadResponse, LocalFileResponse, FsListResponse, RevealResponse,
 } from "./types.js";
 
 export interface ClientOptions {
@@ -132,6 +132,19 @@ export class AssistantClient {
 
   localFile(path: string): Promise<LocalFileResponse> {
     return this.get("/api/local-file", { path });
+  }
+
+  /** 文件浏览器列目录；path 可传目录或文件（传文件时返回其所在目录并带 focus）。 */
+  fsList(path?: string): Promise<FsListResponse> {
+    return this.get("/api/fs/list", { path });
+  }
+
+  /** 在 Windows 资源管理器中显示文件（选中）或目录。 */
+  reveal(path: string): Promise<RevealResponse> {
+    return this.request<RevealResponse>("/api/reveal", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    });
   }
 
   sessions(opts: { status?: string; limit?: number; offset?: number } = {}): Promise<SessionsPage> {

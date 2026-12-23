@@ -229,6 +229,34 @@ export interface LocalFileResponse {
   message?: string;
 }
 
+// ---------------------------------------------------------------- 文件浏览器
+export interface FsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  mtime: number;
+}
+
+export interface FsListResponse {
+  ok: boolean;
+  path?: string;
+  parent?: string | null;
+  focus?: string;
+  entries?: FsEntry[];
+  truncated?: boolean;
+  error?: string;
+  message?: string;
+}
+
+export interface RevealResponse {
+  ok: boolean;
+  path?: string;
+  kind?: "file" | "directory";
+  error?: string;
+  message?: string;
+}
+
 // ---------------------------------------------------------------- WS 帧
 export type ServerFrame =
   | { type: "hello"; status: StatusSnapshot; events: StreamEvent[] }

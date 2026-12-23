@@ -257,6 +257,17 @@ export interface RevealResponse {
   message?: string;
 }
 
+export interface FileContextResponse {
+  ok: boolean;
+  found: boolean;
+  path?: string;
+  stream?: "router" | "outbox";
+  entry_id?: string;
+  event?: EventEnvelope;
+  error?: string;
+  message?: string;
+}
+
 // ---------------------------------------------------------------- WS 帧
 export type ServerFrame =
   | { type: "hello"; status: StatusSnapshot; events: StreamEvent[] }

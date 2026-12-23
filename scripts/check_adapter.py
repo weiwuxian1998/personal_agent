@@ -152,6 +152,55 @@ def test_readonly_api() -> None:
         finally:
             pa.reveal_in_explorer = original_reveal
 
+        # 文件来源对话：用当前 outbox 里最新的带 products 事件做动态样例
+        r = client.get("/api/events", params={"stream": "outbox", "count": 200})
+        outbox_items = r.json().get("items", [])
+        sample_product = ""
+        for item in outbox_items:
+            products = item["event"]["payload"].get("products") or []
+            if products:
+                sample_product = products[0]
+                break
+        if sample_product:
+            r = client.get("/api/files/context", params={"path": sample_product})
+            found = r.json()
+            check(
+                "file_context_outbox_found",
+                found.get("ok") is True and found.get("found") is True
+                and found.get("stream") == "outbox" and found.get("entry_id"),
+                str(found)[:200],
+            )
+            check(
+                "file_context_event_shape",
+                isinstance(found.get("event"), dict) and found["event"].get("type") == "router_message",
+            )
+        else:
+            print("       SKIP(file_context_outbox): outbox 最近 200 条没有 products")
+        r = client.get("/api/files/context", params={"path": r"D:\__no_such_file_for_context__.md"})
+        check("file_context_not_found", r.status_code == 200 and r.json().get("found") is False)
+        r = client.get("/api/files/context")
+        check("file_context_requires_path", r.status_code == 422, f"got {r.status_code}")
+
+        # 用户消息附件：router stream 尾部若有带附件消息，也应能定位
+        r = client.get("/api/events", params={"stream": "router", "count": 300})
+        sample_attachment = ""
+        for item in r.json().get("items", []):
+            event = item["event"]
+            attachments = event.get("payload", {}).get("attachments") or []
+            if event.get("type") == "user_message" and attachments:
+                sample_attachment = attachments[0]
+                break
+        if sample_attachment:
+            r = client.get("/api/files/context", params={"path": sample_attachment})
+            ua = r.json()
+            check(
+                "file_context_user_attachment",
+                ua.get("ok") is True and ua.get("found") is True and ua.get("stream") == "router",
+                str(ua)[:200],
+            )
+        else:
+            print("       SKIP(file_context_attachment): router 最近 300 条没有带附件用户消息")
+
         # 网页发送端点存在；空消息必须在入队前被 400 拒绝，不能产生真实飞书消息
         r = client.post("/api/messages", json={"text": ""})
         check("messages_route_validates_empty", r.status_code == 400, f"got {r.status_code}")

@@ -8,6 +8,9 @@ import { FILE_BROWSER_REF } from "./lib.js";
 
 type ViewMode = "rendered" | "source" | "table";
 
+/** 文本/HTML 预览拉取的体积上限：超过后提示下载，避免把超大文件整段塞进浏览器。 */
+const MAX_TEXT_PREVIEW_BYTES = 10 * 1024 * 1024;
+
 /** 面板页签可以是文件，也可以是一个 worker 会话（id 形如 `worker:<task_id>`）。 */
 function isWorkerRef(ref: string): boolean {
   return ref.startsWith("worker:");
@@ -171,6 +174,7 @@ export default function FilePreview({
   onOpenFile,
   onReveal,
   onRevealInExplorer,
+  onJumpToContext,
   onOpenBrowser,
   onBrowserNavigate,
 }: {
@@ -185,6 +189,7 @@ export default function FilePreview({
   onOpenFile?: (path: string) => void;
   onReveal?: (path: string) => void;
   onRevealInExplorer?: (path: string) => void;
+  onJumpToContext?: (path: string) => void;
   onOpenBrowser?: () => void;
   onBrowserNavigate?: (path: string) => void;
 }) {
@@ -200,7 +205,6 @@ export default function FilePreview({
   const isDelimited = ext === "csv" || ext === "tsv";
   const canToggle = isMarkdown || isHtml || isDelimited;
   const [mode, setMode] = useState<ViewMode>(defaultMode(path));
-  const [wrap, setWrap] = useState(true);
   const [text, setText] = useState("");
   const [size, setSize] = useState(0);
   const [error, setError] = useState("");
@@ -221,7 +225,7 @@ export default function FilePreview({
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const n = Number(res.headers.get("content-length") || 0);
-        if (n > 1_500_000) throw new Error("文件超过 1.5 MB，请下载后查看");
+        if (n > MAX_TEXT_PREVIEW_BYTES) throw new Error("文件超过 10 MB，请下载后查看");
         if (alive) setSize(n);
         return res.text();
       })
@@ -414,6 +418,16 @@ export default function FilePreview({
           <div className="file-panel-toolbar">
             <span className="mono file-panel-path" title={path}>{path}</span>
             <span className="spacer" />
+            {onJumpToContext && (
+              <button
+                type="button"
+                className="file-tool-btn"
+                title="跳转到最近一次带出该文件的对话"
+                onClick={() => onJumpToContext(path)}
+              >
+                最近对话
+              </button>
+            )}
             {onReveal && (
               <button
                 type="button"
@@ -448,11 +462,6 @@ export default function FilePreview({
                   </>
                 )}
               </div>
-            )}
-            {kind === "text" && (
-              <button type="button" className="file-tool-btn" onClick={() => setWrap((v) => !v)}>
-                {wrap ? "不换行" : "自动换行"}
-              </button>
             )}
           </div>
 
@@ -500,7 +509,7 @@ export default function FilePreview({
                   {table.truncated && <div className="code-truncated">仅显示前 200 行，完整内容请下载</div>}
                 </div>
               ) : (
-                <div className={`code-view ${wrap ? "wrap" : ""}`}>
+                <div className="code-view wrap">
                   {lines.map((line, i) => (
                     <div className="code-line" key={i} data-line={i + 1}>
                       <span className="code-ln">{i + 1}</span>

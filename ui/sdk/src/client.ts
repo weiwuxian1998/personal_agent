@@ -9,6 +9,7 @@ import type {
   LogResponse, PageOpts, ScheduleItem, ServerFrame, SessionsPage,
   SessionDetail, StatusSnapshot, StreamEvent, TurnRecord, InboxRecord, WatchItem,
   SendMessageResponse, UploadResponse, LocalFileResponse, FsListResponse, RevealResponse,
+  FileContextResponse,
 } from "./types.js";
 
 export interface ClientOptions {
@@ -145,6 +146,11 @@ export class AssistantClient {
       method: "POST",
       body: JSON.stringify({ path }),
     });
+  }
+
+  /** 找最近一次带出该文件的对话事件（outbox 回复 / 用户附件）。 */
+  fileContext(path: string): Promise<FileContextResponse> {
+    return this.get("/api/files/context", { path });
   }
 
   sessions(opts: { status?: string; limit?: number; offset?: number } = {}): Promise<SessionsPage> {

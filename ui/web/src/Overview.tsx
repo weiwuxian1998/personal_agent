@@ -7,7 +7,7 @@ import type {
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import type { SessionItem, StatusSnapshot, StreamEvent } from "@personal-assistant/client";
-import { client, compactPath, FILE_BROWSER_REF, fileName, fmtTime, SESSION_STATUS_LABEL, shortId, userText } from "./lib.js";
+import { client, compactPath, FILE_BROWSER_REF, fileName, fmtTime, normalizePathKey, SESSION_STATUS_LABEL, shortId, userText } from "./lib.js";
 import FilePreview, { type FileQuote } from "./FilePreview.js";
 
 interface ChatFile { path: string; origin: "product" | "attachment" }
@@ -252,7 +252,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
   const [previewRatio, setPreviewRatio] = useState(0.5);
   const [quoteComments, setQuoteComments] = useState<QuoteComment[]>([]);
   const [selComment, setSelComment] = useState<
-    { quote: string; left: number; top: number; source?: QuoteSource } | null
+    { quote: string; left: number; top: number; source?: QuoteSource; editId?: string } | null
   >(null);
   const [selText, setSelText] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -400,19 +400,35 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
 
   function addQuoteComment() {
     if (!selComment || !selText.trim()) return;
-    setQuoteComments((prev) => [
-      ...prev,
-      {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        quote: selComment.quote,
-        text: selText.trim(),
-        source: selComment.source,
-      },
-    ]);
+    const editId = selComment.editId;
+    if (editId) {
+      setQuoteComments((prev) => prev.map((q) => (q.id === editId ? { ...q, text: selText.trim() } : q)));
+    } else {
+      setQuoteComments((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          quote: selComment.quote,
+          text: selText.trim(),
+          source: selComment.source,
+        },
+      ]);
+    }
     setSelComment(null);
     setSelText("");
     window.getSelection()?.removeAllRanges();
     composerRef.current?.focus();
+  }
+
+  /** 点击已添加的引用评论 → 在同一个浮层里重新编辑文字（保存时原地更新）。 */
+  function editQuoteComment(q: QuoteComment, el: Element) {
+    setSelComment({
+      quote: q.quote,
+      editId: q.id,
+      ...popoverPos(el.getBoundingClientRect()),
+      source: q.source,
+    });
+    setSelText(q.text);
   }
 
   /** 文件预览里选中文字：打开同一个评论浮层，并把路径/行号一并带进引用。 */
@@ -440,6 +456,44 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
       window.open(path, "_blank", "noopener,noreferrer");
     } else {
       openPanel(path);
+    }
+  }
+
+  /**
+   * 跳到最近一次带出该文件的对话消息：
+   * 先在当前已加载的对话里找；找不到再用 /api/files/context 搜 router/outbox 尾部历史，
+   * 把命中的旧事件补进 seed 后滚动并高亮。
+   */
+  async function jumpToFileContext(path: string) {
+    const hit = latestFileMessage.get(normalizePathKey(path));
+    if (hit) {
+      scrollToMsg(hit.key);
+      flashMsg(hit.key);
+      return;
+    }
+    try {
+      const res = await client.fileContext(path);
+      if (!res.ok) throw new Error(res.message || res.error || "查询失败");
+      if (!res.found || !res.event || !res.entry_id || !res.stream) {
+        window.alert("最近的事件记录里没有找到带出这个文件的对话。");
+        return;
+      }
+      const stream = res.stream;
+      const entryId = res.entry_id;
+      const composite = `${stream}:${entryId}`;
+      setSeed((prev) => (
+        prev.some((e) => `${e.stream}:${e.entry_id}` === composite)
+          ? prev
+          : [...prev, { stream, entry_id: entryId, event: res.event! }]
+      ));
+      const msgKey = stream === "router" ? `r:${entryId}` : `o:${entryId}`;
+      // 等 React 把补入的历史消息渲染出来后再滚动/高亮
+      window.setTimeout(() => {
+        scrollToMsg(msgKey);
+        flashMsg(msgKey);
+      }, 80);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -624,6 +678,15 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
       repliesOf.set(target.key, [...(repliesOf.get(target.key) ?? []), m.key]);
     }
     return { refOf, repliesOf };
+  }, [chat]);
+
+  /** 每个文件最近一次出现的对话消息（用户附件或助理回复的 products）。 */
+  const latestFileMessage = useMemo(() => {
+    const map = new Map<string, ChatMsg>();
+    for (const m of chat) {
+      for (const f of m.files) map.set(normalizePathKey(f.path), m);
+    }
+    return map;
   }, [chat]);
 
   /** 悬停某条用户消息时，同时点亮回应它的全部回复。 */
@@ -842,17 +905,28 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
             {quoteComments.length > 0 && (
               <div className="composer-quotes">
                 {quoteComments.map((q) => (
-                  <div className="quote-chip" key={q.id} title={q.quote}>
+                  <div
+                    className="quote-chip"
+                    key={q.id}
+                    title={`${q.quote}\n\n点击修改评论`}
+                    onClick={(e) => editQuoteComment(q, e.currentTarget)}
+                  >
                     <div className="quote-chip-head">
                       <span className="quote-chip-badge">引用评论</span>
-                      <button
-                        type="button"
-                        className="attach-remove"
-                        title="移除这条引用评论"
-                        onClick={() => removeQuoteComment(q.id)}
-                      >
-                        ×
-                      </button>
+                      <span className="quote-chip-actions">
+                        <span className="quote-chip-edit-hint" aria-hidden="true">✎</span>
+                        <button
+                          type="button"
+                          className="attach-remove"
+                          title="移除这条引用评论"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeQuoteComment(q.id);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
                     </div>
                     {q.source && (
                       <div className="quote-chip-loc" title={q.source.path}>
@@ -949,6 +1023,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               onOpenFile={openFile}
               onReveal={openBrowser}
               onRevealInExplorer={revealInExplorer}
+              onJumpToContext={jumpToFileContext}
               onOpenBrowser={() => openBrowser()}
               onBrowserNavigate={setBrowserPath}
             />
@@ -966,7 +1041,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
             autoFocus
             rows={2}
             value={selText}
-            placeholder="针对这段文字写评论…"
+            placeholder={selComment.editId ? "修改评论…" : "针对这段文字写评论…"}
             onChange={(e) => setSelText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
@@ -995,7 +1070,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
               disabled={!selText.trim()}
               onClick={addQuoteComment}
             >
-              确定
+              {selComment.editId ? "保存" : "确定"}
             </button>
           </div>
         </div>

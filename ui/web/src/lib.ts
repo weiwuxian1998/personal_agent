@@ -139,6 +139,11 @@ export function fileKind(path: string): "image" | "pdf" | "video" | "audio" | "t
  * 把长路径压成一行展示：保留盘符（或域名）与文件名，中间收成 `…`。
  * 例：`D:\personal_agent\reports\weekly.html` → `D:\…\weekly.html`。
  */
+/** 文件路径匹配键：Windows 路径不区分大小写，统一反斜杠并去掉末尾分隔符。 */
+export function normalizePathKey(path: string): string {
+  return path.trim().replace(/\//g, "\\").replace(/\\+$/g, "").toLowerCase();
+}
+
 export function compactPath(path: string, max = 34): string {
   if (path.length <= max) return path;
   const base = fileName(path);

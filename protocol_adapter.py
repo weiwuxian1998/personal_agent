@@ -18,6 +18,7 @@ REST（全部 /api 前缀）：
   POST /api/messages               网页发送：入队 router + 飞书镜像（写入口）
   GET  /api/files?path=&download=  只读文件预览/下载（workspace/inbox/tool_outputs/workers/DATA_DIR/write_root）
   GET  /api/fs/list?path=          文件浏览器列目录（缺省 workspace_root；传文件则返回所在目录）
+  GET  /api/files/context?path=    最近一次带出该文件的事件（router/outbox 历史尾部）
   POST /api/reveal                 在 Windows 资源管理器中显示文件/目录（文件会被选中）
   GET  /api/sessions               worker 会话列表（SQLite + task.json + pid 存活）
   GET  /api/sessions/{id}          会话详情 + checkpoint 消息（分页，从尾部往前）
@@ -110,124 +111,126 @@ _ROLE_BY_TYPE = {
 }
 
 
-def _explorer_window_titles() -> dict[int, str]:
-    """枚举资源管理器窗口（CabinetWClass）的 HWND → 标题；非 Windows/失败返回空。"""
-    if os.name != "nt":
-        return {}
-    try:
-        import ctypes
-        from ctypes import wintypes
+def _file_match_key(path: str) -> str:
+    """文件路径比较键：Windows 不区分大小写与斜杠方向。"""
+    return str(path or "").strip().replace("/", "\\").rstrip("\\").lower()
 
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        get_class = user32.GetClassNameW
-        get_class.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        get_title = user32.GetWindowTextW
-        get_title.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-        windows: dict[int, str] = {}
-        class_buf = ctypes.create_unicode_buffer(64)
-        title_buf = ctypes.create_unicode_buffer(512)
 
-        def _callback(hwnd, _lparam):
-            if not hwnd:
-                return True
-            get_class(hwnd, class_buf, len(class_buf))
-            if class_buf.value == "CabinetWClass":
-                get_title(hwnd, title_buf, len(title_buf))
-                windows[int(hwnd)] = title_buf.value
+def _event_carries_file(event: Any, key: str) -> bool:
+    """事件是否带出了该文件（用户消息的附件 / router 回复的 products）。"""
+    payload = getattr(event, "payload", None) or {}
+    event_type = getattr(event, "type", "")
+    if event_type == "router_message" and payload.get("kind") == "web_echo":
+        return False
+    for field in ("products", "attachments"):
+        items = payload.get(field)
+        if isinstance(items, list) and any(
+            isinstance(item, str) and _file_match_key(item) == key for item in items
+        ):
             return True
-
-        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        enum_windows = user32.EnumWindows
-        enum_windows.argtypes = [callback_type, wintypes.LPARAM]
-        enum_windows.restype = wintypes.BOOL
-        enum_windows(callback_type(_callback), 0)
-        return windows
-    except Exception:  # noqa: BLE001
-        logger.debug("枚举资源管理器窗口失败", exc_info=True)
-        return {}
+    return False
 
 
-def _activate_explorer_window(before: dict[int, str], folder_title: str) -> None:
-    """等待资源管理器窗口出现，把它恢复并切到前台。
+def find_file_context(redis_client: Any, path: str) -> Optional[tuple[str, str, Any]]:
+    """在 router/outbox stream 尾部找最近一次带出 path 的事件。
 
-    后台进程直接拉起 explorer 时，窗口可能被浏览器压在后面（Windows 前台锁）；
-    这里用 ShowWindow + AttachThreadInput + Alt 键组合尽量把它弹到前面。
+    返回 `(stream_label, entry_id, event)`；找不到返回 None。两个 stream 各自按新→旧读，
+    命中第一条后比较两边的 event.ts 取更新的那个。历史被 maxlen 裁掉的旧事件不在此列。
     """
-    if os.name != "nt":
-        return
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-        user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
-        user32.keybd_event.argtypes = [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]
-        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-
-        deadline = time.monotonic() + 4.0
-        hwnd = 0
-        while time.monotonic() < deadline:
-            windows = _explorer_window_titles()
-            new = [h for h in windows if h not in before]
-            if new:
-                matches = [h for h in new if folder_title and windows[h] == folder_title]
-                hwnd = matches[0] if matches else new[0]
-                break
-            if folder_title:
-                matches = [h for h, title in windows.items() if title == folder_title]
-                if matches:
-                    hwnd = matches[0]
-                    break
-            time.sleep(0.1)
-        if not hwnd:
-            return
-        user32.ShowWindow(wintypes.HWND(hwnd), 9)  # SW_RESTORE
-        VK_MENU = 0x12
-        user32.keybd_event(VK_MENU, 0, 0, 0)
+    key = _file_match_key(path)
+    if not key:
+        return None
+    best: Optional[tuple[str, str, Any]] = None
+    for stream, label in ((OUTBOX_STREAM, "outbox"), (ROUTER_STREAM, "router")):
         try:
-            fg = user32.GetForegroundWindow()
-            fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
-            cur_tid = kernel32.GetCurrentThreadId()
-            attached = False
-            if fg_tid and cur_tid and fg_tid != cur_tid:
-                attached = bool(user32.AttachThreadInput(cur_tid, fg_tid, True))
+            entries = redis_client.xrevrange(stream, max="+", min="-", count=2000) or []
+        except redis.RedisError:
+            logger.warning("搜索文件相关事件失败 stream=%s", stream, exc_info=True)
+            continue
+        for entry_id, fields in entries:
             try:
-                user32.SetForegroundWindow(wintypes.HWND(hwnd))
-            finally:
-                if attached:
-                    user32.AttachThreadInput(cur_tid, fg_tid, False)
-        finally:
-            user32.keybd_event(VK_MENU, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
-    except Exception:  # noqa: BLE001
-        logger.warning("激活资源管理器窗口失败", exc_info=True)
+                event = event_from_redis({str(k): v for k, v in fields.items()})
+            except (ValueError, KeyError):
+                continue
+            if not _event_carries_file(event, key):
+                continue
+            if best is None or str(getattr(event, "ts", "")) > str(getattr(best[2], "ts", "")):
+                best = (label, str(entry_id), event)
+            break
+    return best
 
 
 def reveal_in_explorer(target: Path) -> None:
-    """在 Windows 资源管理器中显示目录/文件，并异步把窗口切到前台。
+    """在 Windows 资源管理器中显示目录/文件（文件会被选中）。
 
-    文件用 `/select,` 选中；仅供本机适配器调用，路径已由调用方做允许根校验。
+    优先使用 Shell API `SHOpenFolderAndSelectItems`：这是资源管理器「在文件夹中显示」
+    的原生入口，会复用/打开窗口并正常切到前台，不会出现 ShowWindow+SetForegroundWindow
+    二次激活导致的闪烁。API 不可用时回退到 `explorer.exe /select,`。
+    仅供本机适配器调用，路径已由调用方做允许根校验；不等待 Explorer 退出。
     """
     if os.name != "nt":
         raise RuntimeError("仅支持 Windows 资源管理器")
-    before = _explorer_window_titles()
+    com_ready = False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        shell32.SHParseDisplayName.argtypes = [
+            wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+            ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong),
+        ]
+        shell32.SHParseDisplayName.restype = ctypes.c_long
+        shell32.SHOpenFolderAndSelectItems.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p), ctypes.c_ulong,
+        ]
+        shell32.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell32.ILFree.argtypes = [ctypes.c_void_p]
+        shell32.ILFree.restype = None
+        ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+        ole32.CoInitialize.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoUninitialize.restype = None
+
+        hr_init = ole32.CoInitialize(None)
+        if hr_init in (0, 1):  # S_OK / S_FALSE（已初始化）
+            com_ready = True
+        folder = target.parent if target.is_file() else target
+        folder_pidl = ctypes.c_void_p()
+        item_pidl = ctypes.c_void_p()
+        try:
+            hr = shell32.SHParseDisplayName(str(folder), None, ctypes.byref(folder_pidl), 0, None)
+            if hr != 0 or not folder_pidl.value:
+                raise OSError(f"SHParseDisplayName(folder) hr={hr}")
+            if target.is_file():
+                hr = shell32.SHParseDisplayName(str(target), None, ctypes.byref(item_pidl), 0, None)
+                if hr != 0 or not item_pidl.value:
+                    raise OSError(f"SHParseDisplayName(file) hr={hr}")
+                items = (ctypes.c_void_p * 1)(item_pidl.value)
+                hr = shell32.SHOpenFolderAndSelectItems(folder_pidl, 1, items, 0)
+            else:
+                hr = shell32.SHOpenFolderAndSelectItems(folder_pidl, 0, None, 0)
+            if hr != 0:
+                raise OSError(f"SHOpenFolderAndSelectItems hr={hr}")
+        finally:
+            if item_pidl.value:
+                shell32.ILFree(item_pidl)
+            if folder_pidl.value:
+                shell32.ILFree(folder_pidl)
+        return
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Shell API 显示文件失败，回退 explorer.exe: %s", exc)
+    finally:
+        if com_ready:
+            try:
+                ole32.CoUninitialize()
+            except Exception:  # noqa: BLE001
+                pass
     if target.is_dir():
         subprocess.Popen(["explorer.exe", str(target)])
-        folder_title = target.name
     else:
         subprocess.Popen(f'explorer.exe /select,"{target}"')
-        folder_title = target.parent.name
-    threading.Thread(
-        target=_activate_explorer_window,
-        args=(before, folder_title),
-        name="reveal-explorer",
-        daemon=True,
-    ).start()
 
 
 def _stream_alias(key: str) -> str:
@@ -1145,6 +1148,31 @@ def create_app() -> FastAPI:
             "truncated": truncated,
         }
 
+    @app.get("/api/files/context")
+    async def api_file_context(path: str = Query(...)) -> dict:
+        """最近一次带出该文件的对话事件（outbox 回复的 products / 用户消息的 attachments）。"""
+        if not _file_match_key(path):
+            return JSONResponse(
+                {"ok": False, "found": False, "error": "missing_path", "message": "缺少 path"},
+                status_code=400,
+            )
+
+        def _search() -> dict:
+            hit = find_file_context(client, path)
+            if hit is None:
+                return {"ok": True, "found": False, "path": path}
+            stream_label, entry_id, event = hit
+            return {
+                "ok": True,
+                "found": True,
+                "path": path,
+                "stream": stream_label,
+                "entry_id": entry_id,
+                "event": event.to_dict(),
+            }
+
+        return await asyncio.to_thread(_search)
+
     @app.get("/api/files")
     async def api_file(path: str = Query(...), download: bool = False):
         """只读文件访问：允许 workspace / inbox / tool_outputs / workers / DATA_DIR / write_root 内的文件。
@@ -1201,7 +1229,7 @@ def create_app() -> FastAPI:
                 status_code=404,
             )
         try:
-            reveal_in_explorer(target)
+            await asyncio.to_thread(reveal_in_explorer, target)
         except Exception as exc:  # noqa: BLE001
             logger.warning("打开资源管理器失败 path=%s: %s", target, exc)
             return JSONResponse(

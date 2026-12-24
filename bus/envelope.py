@@ -38,6 +38,11 @@ ROUTER_STATE_KEY = "asst:router:state"
 
 DEDUPE_FEISHU_PREFIX = "asst:dedupe:feishu:"
 REPLY_IDEM_PREFIX = "asst:reply:idem:"
+# 任务话题串：anchor = 该任务第一条已发成功的消息（后续无触发消息的回报自动引用它）；
+# msg_task = 已发消息 → 所属任务（用户引用其中任何一条追问时据此定向路由）。
+TASK_ANCHOR_PREFIX = "asst:task:anchor:"
+MSG_TASK_PREFIX = "asst:msg:task:"
+TASK_ANCHOR_TTL_S = 14 * 86400
 SESSION_LOCK_PREFIX = "asst:session:lock:"
 QUESTION_ANSWERED_PREFIX = "asst:q:"
 TASK_STOP_PREFIX = "asst:task:stop:"
@@ -77,6 +82,14 @@ def session_lock_key(session_id: str) -> str:
 
 def question_answered_key(question_id: str) -> str:
     return f"{QUESTION_ANSWERED_PREFIX}{question_id}:answered"
+
+
+def task_anchor_key(task_id: str) -> str:
+    return f"{TASK_ANCHOR_PREFIX}{task_id}"
+
+
+def msg_task_key(message_id: str) -> str:
+    return f"{MSG_TASK_PREFIX}{message_id}"
 
 
 # ----------------------------------------------------------------------------- 信封读写
@@ -151,26 +164,41 @@ def render_digest(batch: Iterable[Event], *, now: str | None = None) -> str:
     lines = [f"[唤醒事件 {now or now_iso()}]"]
     for e in users:
         p = e.payload
-        lines.append(f"- 用户({_hhmmss(e.ts)})：{_clip(p.get('text', ''), _MAX_USER_TEXT_IN_DIGEST)}")
+        # 引用定向：gateway 已把被引用消息解析成任务归属，router 据此把追问发给原 worker。
+        ref = ""
+        if p.get("ref_task_id"):
+            ref_title = str(p.get("ref_task_title") or "")
+            ref = (
+                f"（引用了任务《{ref_title}》[{p['ref_task_id']}]的消息，是对该任务的追问）"
+                if ref_title
+                else f"（引用了任务 [{p['ref_task_id']}] 的消息，是对该任务的追问）"
+            )
+        lines.append(
+            f"- 用户({_hhmmss(e.ts)}){ref}：{_clip(p.get('text', ''), _MAX_USER_TEXT_IN_DIGEST)}"
+        )
         for attachment in p.get("attachments") or []:
             lines.append(f"  - 附件：{attachment}")
     for e in workers:
-        task_id = str(e.payload.get("task_id", ""))[-8:]
+        task_id = str(e.payload.get("task_id", ""))
+        title = str(e.payload.get("title") or "")
+        # 标题 + 完整 task_id：router 汇报时要把 task_id 传给 ReplyUser / send_message_to_session，
+        # 只给尾 8 位会逼它再查一次 list_sessions。
+        label = f"任务《{title}》[{task_id}]" if title else f"任务 [{task_id}]"
         if e.type == "worker_result":
             result_path = str(e.payload.get("result_path") or "")
             lines.append(
-                f"- worker({_hhmmss(e.ts)}) 任务 {task_id} 完成，结果："
+                f"- worker({_hhmmss(e.ts)}) {label} 完成，结果："
                 f"{_clip(e.payload.get('text', '') or '（空）', _MAX_WORKER_TEXT_IN_DIGEST)}"
                 + (f"（全文落盘于 {result_path}，需要更多细节可用 Read 读取）" if result_path else "")
             )
         elif e.type == "worker_message":
             lines.append(
-                f"- worker({_hhmmss(e.ts)}) 任务 {task_id} 提问：{_clip(e.payload.get('text', ''))}"
+                f"- worker({_hhmmss(e.ts)}) {label} 提问：{_clip(e.payload.get('text', ''))}"
                 f"（deadline {e.payload.get('deadline_s', 30)}s）"
             )
         else:
             lines.append(
-                f"- worker({_hhmmss(e.ts)}) 任务 {task_id} 通知({e.payload.get('kind', 'progress')})："
+                f"- worker({_hhmmss(e.ts)}) {label} 通知({e.payload.get('kind', 'progress')})："
                 f"{_clip(e.payload.get('detail', ''))}"
             )
     for e in timers:
@@ -181,8 +209,14 @@ def render_digest(batch: Iterable[Event], *, now: str | None = None) -> str:
     for e in systems:
         p = e.payload
         if p.get("kind") == "task_watch":
+            watch_title = str(p.get("title") or "")
+            watch_label = (
+                f"任务《{watch_title}》[{p.get('task_id', '')}]"
+                if watch_title
+                else f"任务 {str(p.get('task_id', ''))[-8:]}"
+            )
             lines.append(
-                f"- 系统({_hhmmss(e.ts)}) 任务 {str(p.get('task_id', ''))[-8:]} 异常："
+                f"- 系统({_hhmmss(e.ts)}) {watch_label} 异常："
                 f"{p.get('reason', '')}（不要自动重派，提醒用户三选一）"
             )
         else:

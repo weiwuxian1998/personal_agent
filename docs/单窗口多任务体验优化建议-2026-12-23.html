@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>单窗口多任务体验优化建议 · 2026-12-23</title>
+<style>
+  :root{
+    --navy:#12314e;
+    --gold:#b4924a;
+    --ink:#2b3440;
+    --sub:#6f7883;
+    --line:#e3ddd0;
+    --paper:#faf8f4;
+    --card:#ffffff;
+    --cream:#f5efe2;
+    --brick:#9c4a3c;
+    --sage:#5f7462;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{
+    background:var(--paper);color:var(--ink);
+    font-family:"Microsoft YaHei","PingFang SC",sans-serif;
+    font-size:13px;font-weight:400;line-height:1.7;
+    padding:32px 16px 64px;
+  }
+  .wrap{max-width:860px;margin:0 auto;}
+  .serif{font-family:Georgia,"SimSun",serif;}
+
+  /* 眉题 */
+  .eyebrow{
+    display:flex;justify-content:space-between;align-items:baseline;
+    border-bottom:2px solid var(--navy);padding-bottom:8px;margin-bottom:20px;
+    font-size:12px;color:var(--sub);letter-spacing:1px;
+  }
+  .eyebrow b{color:var(--gold);font-weight:500;}
+  h1{font-size:24px;color:var(--navy);font-weight:500;margin-bottom:6px;}
+  .meta{font-size:12px;color:var(--sub);margin-bottom:24px;}
+
+  /* 结论区 */
+  .verdict{
+    background:var(--navy);color:#f3efe6;border-radius:4px;
+    padding:20px 24px;margin-bottom:16px;
+  }
+  .verdict .tag{font-size:11px;color:var(--gold);letter-spacing:2px;margin-bottom:8px;}
+  .verdict p{font-size:15px;line-height:1.8;}
+  .verdict strong{color:#e8d5a8;font-weight:500;}
+  .gaps{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;}
+  .gap{
+    flex:1;min-width:150px;background:rgba(255,255,255,.07);
+    border:1px solid rgba(180,146,74,.45);border-radius:4px;padding:10px 12px;
+  }
+  .gap .n{font-family:Georgia,serif;font-size:18px;color:var(--gold);}
+  .gap .t{font-size:13px;color:#f3efe6;margin-top:2px;}
+  .gap .d{font-size:11px;color:#b8c0ca;margin-top:2px;}
+
+  /* 数字带 */
+  .stats{display:flex;gap:10px;margin-bottom:28px;flex-wrap:wrap;}
+  .stat{
+    flex:1;min-width:120px;background:var(--card);border:1px solid var(--line);
+    border-radius:4px;padding:12px 14px;text-align:center;
+  }
+  .stat .v{font-family:Georgia,serif;font-size:22px;color:var(--navy);}
+  .stat .v small{font-size:12px;color:var(--gold);}
+  .stat .k{font-size:11px;color:var(--sub);margin-top:2px;}
+
+  /* 章节 */
+  .sec{margin-bottom:32px;}
+  .sec-head{display:flex;align-items:baseline;gap:10px;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:14px;}
+  .sec-head .letter{font-family:Georgia,serif;font-size:20px;color:var(--gold);}
+  .sec-head h2{font-size:17px;color:var(--navy);font-weight:500;}
+  .sec-head .aim{font-size:12px;color:var(--sub);margin-left:auto;}
+
+  /* 建议卡 */
+  .rec{
+    background:var(--card);border:1px solid var(--line);border-left:3px solid var(--gold);
+    border-radius:4px;padding:14px 18px;margin-bottom:12px;
+  }
+  .rec-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:8px;}
+  .rec-head .no{font-family:Georgia,serif;font-size:15px;color:var(--gold);}
+  .rec-head h3{font-size:14px;color:var(--navy);font-weight:500;}
+  .src{
+    font-size:11px;color:var(--sage);background:#eef1ec;
+    border-radius:4px;padding:1px 8px;margin-left:auto;white-space:nowrap;
+  }
+  .row{display:flex;gap:8px;margin-top:5px;}
+  .row .lab{
+    flex:none;width:52px;font-size:11px;color:var(--gold);
+    border-right:1px solid var(--line);padding-right:8px;text-align:right;line-height:1.9;
+  }
+  .row .val{flex:1;font-size:13px;}
+  .row .val em{font-style:normal;color:var(--navy);font-weight:500;}
+  .row .val .dim{color:var(--sub);font-size:12px;}
+
+  /* 表格 */
+  table{width:100%;border-collapse:collapse;margin-top:8px;font-size:12px;}
+  th{
+    background:var(--cream);color:var(--navy);font-weight:500;text-align:left;
+    padding:6px 10px;border:1px solid var(--line);font-size:12px;
+  }
+  td{padding:6px 10px;border:1px solid var(--line);vertical-align:top;}
+  td .dim{color:var(--sub);}
+  .pill{display:inline-block;font-size:11px;border-radius:4px;padding:0 7px;line-height:1.8;}
+  .pill.ask{background:#f3e3df;color:var(--brick);}
+  .pill.done{background:#e7ece5;color:var(--sage);}
+  .pill.fyi{background:var(--cream);color:var(--gold);}
+
+  /* 落地顺序 */
+  .steps{display:flex;gap:0;align-items:stretch;flex-wrap:wrap;margin-top:8px;}
+  .step{
+    flex:1;min-width:180px;background:var(--card);border:1px solid var(--line);
+    border-radius:4px;padding:12px 14px;position:relative;
+  }
+  .step .ph{font-size:11px;color:var(--gold);letter-spacing:1px;}
+  .step .tt{font-size:13px;color:var(--navy);font-weight:500;margin:2px 0;}
+  .step .dd{font-size:11px;color:var(--sub);}
+  .arrow{flex:none;display:flex;align-items:center;padding:0 6px;color:var(--gold);font-size:16px;}
+
+  /* 避坑 */
+  .risk td:first-child{color:var(--brick);white-space:nowrap;font-weight:500;}
+
+  /* 来源 */
+  .sources{font-size:12px;color:var(--sub);}
+  .sources a{color:var(--navy);text-decoration:none;border-bottom:1px dotted var(--gold);}
+  .sources li{margin-bottom:4px;margin-left:18px;}
+  .foot{margin-top:28px;border-top:1px solid var(--line);padding-top:10px;font-size:11px;color:var(--sub);}
+  @media (max-width:640px){
+    .arrow{display:none;}
+    .steps{flex-direction:column;gap:8px;}
+    .src{margin-left:0;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="eyebrow"><span>PRODUCT RESEARCH · <b>个人助理体验优化</b></span><span>2026-12-23</span></div>
+  <h1 class="serif">单窗口多任务体验优化建议</h1>
+  <div class="meta">调研范围：开源三线（DSH Super-agent · OpenClaw / apx · Kortix / Manus / Agent Zero）＋ 商业四款（Claude Duet · OpenAI Dots · Grok Bot · Meta Muse）＋ 本项目归属链路代码核实</div>
+
+  <div class="verdict">
+    <div class="tag">核心结论</div>
+    <p>痛点不是「单窗口」形态本身。活下来的产品<strong>全部保留单一对话入口</strong>，没有一家把用户赶进一堆 thread。单窗口可承受的前提是三样东西，本项目后端任务实体已齐全，缺的是把任务身份带到用户眼前的产品规则：</p>
+    <div class="gaps">
+      <div class="gap"><div class="n">壹</div><div class="t">归属锚点</div><div class="d">每条消息知道是哪件事</div></div>
+      <div class="gap"><div class="n">贰</div><div class="t">通知分级</div><div class="d">只有值得打断的才出声</div></div>
+      <div class="gap"><div class="n">叁</div><div class="t">用户闭环</div><div class="d">完成不等于验收，等待不静默消失</div></div>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="v">3<small> 类</small></div><div class="k">主动出声白名单（DSH）</div></div>
+    <div class="stat"><div class="v">3<small> 条/日</small></div><div class="k">非请求消息预算（apx）</div></div>
+    <div class="stat"><div class="v">100<small> 词</small></div><div class="k">IM 交付硬上限（DSH）</div></div>
+    <div class="stat"><div class="v">93<small> %</small></div><div class="k">批准被点同意（Anthropic 遥测）</div></div>
+  </div>
+
+  <!-- A 归属层 -->
+  <div class="sec">
+    <div class="sec-head"><span class="letter">A</span><h2 class="serif">归属层</h2><span class="aim">治「分不清哪条是哪条」</span></div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">01</span><h3>话题串即任务</h3><span class="src">DSH 官方设计</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">Channel 直接定义为「飞书话题回复」：确认、提问、结果全挂在原消息话题串下，<em>话题串就是任务边界</em>，无需前缀约定。</div></div>
+      <div class="row"><div class="lab">设计</div><div class="val">派单确认必须点名对象＋预期结果（「收到：把设置页『保存更改』改为『保存』」）；worker 提问与结果沿原话题串回程。</div></div>
+      <div class="row"><div class="lab">落点</div><div class="val">reply_to 参数已存在；飞书 parent_id / root_id 解析尚未启用。<span class="dim">前缀是约定，话题串是结构。</span></div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">02</span><h3>引用即定向追问</h3><span class="src">DSH 订阅扇出 · Kortix @session · OpenClaw 社区</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">话题内后续消息自动送达订阅工单，免重新评估、免再授权；新消息挂旧任务须<em>显式引用</em>，「话题相似」不够。</div></div>
+      <div class="row"><div class="lab">设计</div><div class="val">引用某条任务消息说话＝直达该 worker，不过 router 意图判定；范围内追问 worker 自认领，超范围才交回重派。</div></div>
+      <div class="row"><div class="lab">落点</div><div class="val">前端 quote chips、worker 胶囊已有；飞书侧补引用解析即对齐。<span class="dim">省一次 LLM 调用，且不串任务。</span></div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">03</span><h3>结果原文直递</h3><span class="src">APPSO 实测 · DSH 硬上限</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val"><em>提取优于转述</em>：二手摘要必然丢上下文、添幻觉。router 转述 worker 结果正是二手生成。DSH：「IM 是交付通知，不是工作报告」。</div></div>
+      <div class="row"><div class="lab">设计</div><div class="val">交付物原文走卡片附件／文件；router 只附一句「为什么给你看＋下一步建议」，不复述内容。</div></div>
+      <div class="row"><div class="lab">落点</div><div class="val">products 参数已支持附件；同时治 digest 丢标题——标题与原文都不该经过 router 的嘴。</div></div>
+    </div>
+  </div>
+
+  <!-- B 节奏层 -->
+  <div class="sec">
+    <div class="sec-head"><span class="letter">B</span><h2 class="serif">节奏层</h2><span class="aim">治「应接不暇」</span></div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">04</span><h3>主动出声白名单</h3><span class="src">DSH · Kortix · apx「一个声音」</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">只有三类事件主动 IM；干活期间默认静默，progress 只写内部记录、不唤醒 router；不变的结果不重复发。apx：其他 agent 一律不直接打扰，秘书定时汇总——<em>一个声音</em>。</div></div>
+      <table>
+        <tr><th style="width:90px">级别</th><th>触发</th><th>去向</th></tr>
+        <tr><td><span class="pill ask">需你决策</span></td><td>提问 · 要权限 · 明确失败</td><td>立即卡片，直达用户</td></tr>
+        <tr><td><span class="pill done">结果可用</span></td><td>交付完成</td><td>停顿窗口投递（见 05）</td></tr>
+        <tr><td><span class="pill fyi">仅供参考</span></td><td>中间进度 · 例行发现</td><td>只进前端右面板，合并入简报</td></tr>
+      </table>
+      <div class="row"><div class="lab">落点</div><div class="val">router 本就是唯一声音，缺的是白名单规则；ui 旁路流已承载进度。</div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">05</span><h3>打扰预算与停顿投递</h3><span class="src">apx 打扰预算 · Duet 12-10 更新</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">apx 全套参数；Duet 12-10 起「等对话出现停顿时再发送通知」。</div></div>
+      <table>
+        <tr><th>参数</th><th>apx 取值</th><th>本项目对应</th></tr>
+        <tr><td>每日上限</td><td>非请求消息 3 条</td><td>FYI 合并入早晚简报</td></tr>
+        <tr><td>静默时段</td><td>到点合并一条发</td><td>用户活跃时只攒不发</td></tr>
+        <tr><td>同类间隔</td><td>同项目 180min / 同类 120min</td><td>同任务结果去重更新</td></tr>
+        <tr><td>破例通道</td><td>critical 可突破</td><td>「需你决策」级不受限</td></tr>
+        <tr><td>超额兜底</td><td>进「For you」托盘</td><td>按需问「什么事在等我」即答</td></tr>
+        <tr><td>反馈闭环</td><td>两次差评自动静音该类</td><td>卡片「少报这类」按钮</td></tr>
+      </table>
+      <div class="row"><div class="lab">落点</div><div class="val">drain 已有 200ms 批处理，产品层升级为「停顿检测」；<em>不做常驻看板</em>（已否决项），清单按需问答。</div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">06</span><h3>人永远可插队</h3><span class="src">DSH 专用槽位 · Grok Bot</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">并发槽位额外保留一个给人的消息；新任务永远不能阻止人继续旧任务；用户直接消息优先于后台工作。</div></div>
+      <div class="row"><div class="lab">设计</div><div class="val">用户消息不排在 worker digest 之后等批处理——否则是「秘书被下属报告淹没，老板说话没人理」。</div></div>
+    </div>
+  </div>
+
+  <!-- C 闭环层 -->
+  <div class="sec">
+    <div class="sec-head"><span class="letter">C</span><h2 class="serif">闭环层</h2><span class="aim">任务有始有终，不静默消失</span></div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">07</span><h3>状态机＋用户验收</h3><span class="src">Duet 三态 · DSH 状态表 · apx 任务卡</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">Duet：Ready for review / Needs input / Resolved，<em>只有用户能标 Resolved</em>。反面教材：有用户一周攒 17 个自动关闭任务，只能周末补审。DSH：状态标签必须说「在等谁、需要什么」，不用内部状态码。</div></div>
+      <table>
+        <tr><th>用户可见状态</th><th>含义</th><th>卡片动作</th></tr>
+        <tr><td>在跑</td><td>worker 执行中，预计耗时</td><td>查看进度 · 叫停</td></tr>
+        <tr><td>等你回答</td><td>结构化提问待答</td><td>选项按钮（见 08）</td></tr>
+        <tr><td>待你验收</td><td>运行完成 ≠ 结果达成</td><td>验收 · 追问 · 查看原文</td></tr>
+      </table>
+      <div class="row"><div class="lab">落点</div><div class="val">卡片按钮回调已实现；apx 任务卡保留原始请求原文＋plan 进度＋Result 固定收尾，可照搬。</div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">08</span><h3>结构化单问题卡片</h3><span class="src">DSH human_action · apx · Grok Bot 教训</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">一次一个具体问题，结构化字段而非从自由文本推断「在等人」；router 原样转发，到提问者所在处问；答案一到即释放续跑。apx：回答只解除自己的等待，<em>纯文本不能批准动作</em>。</div></div>
+      <div class="row"><div class="lab">设计</div><div class="val">提问＝带选项按钮的卡片，绑定 task_id，答案直达 worker；未答问题进简报「等你超过 X 小时」区，<em>永不静默超时</em>。</div></div>
+      <div class="row"><div class="lab">教训</div><div class="val"><span class="dim">Grok Bot 无人值守批准 30 分钟过期、任务悄悄不执行，用户漏了一夜；Dots 提问后无限等待，半天后才被发现卡住。</span></div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">09</span><h3>批准分级：可逆性阶梯</h3><span class="src">批准疲劳分析 · Muse · Duet</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">93% 批准被点同意；沙箱使提示减少 84%——<em>设一次的边界，比回答一百次的问题更站得住</em>。「始终允许」只给可撤销动作。</div></div>
+      <table>
+        <tr><th>动作</th><th>可逆性</th><th>授权档位</th></tr>
+        <tr><td>读 · 起草 · 整理</td><td>可撤销</td><td>始终允许</td></tr>
+        <tr><td>任务内同类操作</td><td>任务结束即失效</td><td>本次任务允许</td></tr>
+        <tr><td>以用户名义发送 · 删除 · 花钱</td><td>不可逆</td><td>永远逐次确认</td></tr>
+      </table>
+      <div class="row"><div class="lab">落点</div><div class="val">「本次任务允许」正好对齐 task 实体；避免同一任务内反复问同类操作。</div></div>
+    </div>
+
+    <div class="rec">
+      <div class="rec-head"><span class="no">10</span><h3>盯守自停＋闲聊分诊</h3><span class="src">Duet watch · dsh-myagent · Timeline</span></div>
+      <div class="row"><div class="lab">机制</div><div class="val">Duet 用户最喜欢的功能：盯守自带终止条件（到货即停、到期即停）。dsh-myagent：闲聊直接丢弃或总管即答，不建票不占槽。Timeline：「门控必须放在模型之外」。</div></div>
+      <div class="row"><div class="lab">设计</div><div class="val">监控类任务派单必须带终止条件＋过期兜底；一句话能答的不开 worker；条件判断在调用模型之前完成。</div></div>
+    </div>
+  </div>
+
+  <!-- 落地顺序 -->
+  <div class="sec">
+    <div class="sec-head"><span class="letter">D</span><h2 class="serif">落地顺序</h2><span class="aim">全部落在已有能力上</span></div>
+    <div class="steps">
+      <div class="step"><div class="ph">第一步 · 最小闭环</div><div class="tt">01 ＋ 02 ＋ 04</div><div class="dd">话题串归属 · 引用定向 · 出声白名单。直接命中两个主诉；依赖 reply_to、引用解析、ui 旁路流、卡片按钮。</div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="ph">第二步 · 补闭环</div><div class="tt">07 ＋ 08</div><div class="dd">用户可见状态机 · 结构化提问卡片。完成须验收，等待不消失。</div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div class="ph">第三步 · 精细化</div><div class="tt">05 ＋ 09</div><div class="dd">打扰预算 · 授权分级。节奏与信任的长期治理。</div></div>
+    </div>
+  </div>
+
+  <!-- 避坑 -->
+  <div class="sec">
+    <div class="sec-head"><span class="letter">E</span><h2 class="serif">避坑清单</h2><span class="aim">社区真实翻车记录</span></div>
+    <table class="risk">
+      <tr><th style="width:110px">产品</th><th>事故</th><th>对本项目的含义</th></tr>
+      <tr><td>OpenClaw</td><td>v2026.6.11 整版修「回复错位 / 发错会话 / 重复消息」</td><td>归属错乱是单窗口形态的高频事故，送达确认要做</td></tr>
+      <tr><td>Grok Bot</td><td>「礼貌等待」：发完进度就停下等催，作者连发 6 次 Please continue</td><td>worker 续跑不应依赖用户催促</td></tr>
+      <tr><td>Claude Duet</td><td>静默失败：用户忘了有待办，任务自我暂停约 6 天</td><td>等待项必须周期性浮出（简报兜底）</td></tr>
+      <tr><td>OpenAI Dots</td><td>批准范围 bug：一次批准被当成整线程授权，催款信发给已付款客户</td><td>授权范围必须精确到动作</td></tr>
+      <tr><td>OpenClaw</td><td>heartbeat 30 条自言自语刷屏，社区改投 cron</td><td>进度不推 IM，白名单硬执行</td></tr>
+    </table>
+  </div>
+
+  <!-- 来源 -->
+  <div class="sec">
+    <div class="sec-head"><span class="letter">F</span><h2 class="serif">资料来源</h2></div>
+    <ul class="sources">
+      <li><a href="https://github.com/deepseek-ai/dsh-superagent-prototype">DSH Super-agent 官方设计文档</a>（docs/000–005 · prompts/replies.md · communication.md）</li>
+      <li><a href="https://github.com/liyabgf/dsh-myagent">dsh-myagent</a>（分诊 · 结果血缘 · 聊天优先）</li>
+      <li><a href="https://docs.openclaw.ai/concepts/session">OpenClaw：session</a> · <a href="https://docs.openclaw.ai/tools/subagents/announce">announce</a> · <a href="https://docs.openclaw.ai/concepts/queue">queue</a> · <a href="https://docs.openclaw.ai/releases/2026.6.11">v2026.6.11</a></li>
+      <li><a href="https://apxagent.app/docs/office/secretary/">apx：secretary（打扰预算）</a> · <a href="https://apxagent.app/docs/office/tasks/">tasks</a></li>
+      <li><a href="https://github.com/kortix-ai/suna">Kortix（原 Suna）</a> · <a href="https://github.com/agent0ai/agent-zero">Agent Zero</a> · <a href="https://github.com/heshengtao/super-agent-party">super-agent-party</a></li>
+      <li><a href="https://skyao.net/learning-personal-agent/docs/claude-duet/sources/community/2026-12-07-duet-two-week-test/">两周使用 Duet：幕僚长频道</a> · <a href="https://skyao.net/learning-personal-agent/docs/claude-duet/analysis/continuous-execution/">Duet 持续执行</a></li>
+      <li><a href="https://skyao.net/learning-personal-agent/docs/dots/analysis/continuous-execution/">Dots 持续执行</a> · <a href="https://skyao.net/learning-personal-agent/docs/dots/sources/media/2026-12-13-appso-dot-cross-window-test/">APPSO：Dot 跨窗口实测</a></li>
+      <li><a href="https://skyao.net/learning-personal-agent/docs/grok-bot/analysis/continuous-execution/">Grok Bot 持续执行</a></li>
+      <li><a href="https://skyao.net/learning-personal-agent/docs/muse/sources/community/2026-12-11-aihomebuilding-approval-fatigue/">批准疲劳：93% 点了同意</a></li>
+      <li><a href="https://www.reddit.com/r/openclaw/comments/1s1s390/heartbeat_broken_i_used_cron_instead/">OpenClaw 社区：heartbeat 刷屏</a> · <a href="https://www.reddit.com/r/openclaw/comments/1tcp6ui/running_multiple_subagents/">子代理通信不可靠</a></li>
+    </ul>
+    <div class="foot">代码核实：bus/envelope.py（digest 仅渲染 task_id 尾 8 位、丢标题）· tools/reply.py（ReplyUser 无任务字段）· main_router.py:631（纯结果轮次新造 trace_id，前端关联断裂）。本报告为产品交互层建议，不含代码改动方案。</div>
+  </div>
+
+</div>
+</body>
+</html>

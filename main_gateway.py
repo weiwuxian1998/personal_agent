@@ -35,9 +35,12 @@ from bus.envelope import (
     ROUTER_SPAWNING_KEY,
     ROUTER_STREAM,
     ROUTER_STREAM_MAXLEN,
+    TASK_ANCHOR_TTL_S,
     event_from_redis,
     event_to_redis,
+    msg_task_key,
     new_event,
+    task_anchor_key,
 )
 from bus.stream import Bus, try_dedupe
 from channel.base import wrap_user_query
@@ -116,7 +119,18 @@ class OutboxSender(threading.Thread):
         reply_to = str(payload.get("reply_to") or "") or None
         slot = str(payload.get("idem_slot") or "")
         products = [str(item) for item in (payload.get("products") or []) if str(item).strip()]
+        task_id = str(payload.get("task_id") or "")
         key = f"{REPLY_IDEM_PREFIX}{slot}" if slot else ""
+
+        # 话题串：没有触发消息可引用的轮次（worker 回报等），引用该任务的第一条消息，
+        # 让同一任务的消息在飞书里挂在同一个引用链下。
+        used_anchor = False
+        if not reply_to and task_id:
+            try:
+                reply_to = self._redis.get(task_anchor_key(task_id)) or None
+                used_anchor = bool(reply_to)
+            except Exception:  # noqa: BLE001 - 锚点读失败只损失引用，不损失消息
+                logger.warning("读任务锚点失败 task=%s", task_id, exc_info=True)
 
         # gateway 重启后可能重放旧 outbox：幂等键已是真实 message_id 就跳过。
         if key:
@@ -143,6 +157,11 @@ class OutboxSender(threading.Thread):
                 if attempt < OUTBOX_SEND_RETRIES:
                     self._stop_event.wait(0.3 * attempt)
 
+            # 锚点可能已失效（消息被撤回等）：引用失败不该赔上整条消息，降级为不引用发一次。
+            if used_anchor and (result is None or not result.ok):
+                logger.warning("引用任务锚点发送失败，降级为不引用 task=%s", task_id)
+                result = self._channel.send_text(chat_id=chat_id, text=text)
+
             text_ok = bool(result is not None and result.ok)
             if text_ok:
                 if key:
@@ -153,6 +172,21 @@ class OutboxSender(threading.Thread):
                     except Exception:  # noqa: BLE001
                         logger.warning(
                             "outbox 回填 message_id 失败 slot=%s（正文已发送，不回滚）", slot
+                        )
+                if task_id and result is not None and result.message_id:
+                    # 登记话题串：第一条消息当锚点（NX），每条消息都记 message→task，
+                    # 用户引用其中任何一条追问时 enqueue 据此定向路由。失败不回滚正文。
+                    try:
+                        self._redis.set(
+                            task_anchor_key(task_id), result.message_id,
+                            nx=True, ex=TASK_ANCHOR_TTL_S,
+                        )
+                        self._redis.set(
+                            msg_task_key(result.message_id), task_id, ex=TASK_ANCHOR_TTL_S
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.warning(
+                            "登记任务话题串失败 task=%s（正文已发送，不回滚）", task_id
                         )
             else:
                 error = (result.error if result else "no_result") or "send_failed"
@@ -610,12 +644,34 @@ class Gateway:
         self._sender.start()
 
     # ------------------------------------------------------------------ 入队
+    def _resolve_quote_task(self, message: IncomingMessage) -> tuple[str, str, str, str]:
+        """解析引用回复 → (parent_id, root_id, ref_task_id, ref_task_title)。
+
+        用户引用助手发过的任务消息追问时，这里把被引用消息映射回任务，router 才能
+        把「这个呢」「继续」定向发给原 worker 而不是靠猜。映射查不到（引用的是用户
+        自己的消息、或已过 TTL）就只带 parent_id/root_id，不影响入队。
+        """
+        parent_id = str(message.raw.get("parent_id") or "")
+        root_id = str(message.raw.get("root_id") or "")
+        if not parent_id:
+            return "", "", "", ""
+        task_id, title = "", ""
+        try:
+            task_id = str(self._redis.get(msg_task_key(parent_id)) or "")
+            if task_id:
+                session = self._store.get_session(f"worker:{task_id}")
+                title = session.title if session else ""
+        except Exception:  # noqa: BLE001 - 引用解析失败只损失定向，不损失消息
+            logger.warning("解析引用任务失败 parent_id=%s", parent_id, exc_info=True)
+        return parent_id, root_id, task_id, title
+
     def enqueue(self, message: IncomingMessage) -> bool:
         """把手消息写入 stream；重复消息直接丢弃。"""
         if not try_dedupe(self._redis, message.message_id, ttl_s=settings.dedupe_ttl_s):
             logger.info("重复消息，跳过 message_id=%s", message.message_id)
             return False
 
+        parent_id, root_id, ref_task_id, ref_task_title = self._resolve_quote_task(message)
         event = new_event(
             "user_message",
             message.channel,
@@ -627,6 +683,10 @@ class Gateway:
                 "event_id": message.event_id,
                 "sender_id": message.sender_id,
                 "thread_id": message.thread_id,
+                "parent_id": parent_id,
+                "root_id": root_id,
+                "ref_task_id": ref_task_id,
+                "ref_task_title": ref_task_title,
                 # 用户输入固定包装（原话 + UTC+8 时间 + 附件路径）；在进入 router 之前完成，
                 # 因此 JSONL 落盘的也是这份文本。
                 "text": wrap_user_query(
@@ -966,6 +1026,7 @@ class TaskWatchdog(threading.Thread):
                 {
                     "kind": "task_watch",
                     "task_id": task_id,
+                    "title": session.title,
                     "reason": reason,
                     "chat_id": chat_id,
                     "text": text,

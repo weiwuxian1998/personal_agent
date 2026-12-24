@@ -43,6 +43,7 @@ def build_send_message_tool(*, redis_client: Any, task: TaskSpec):
                 "worker",
                 {
                     "task_id": task.task_id,
+                    "title": task.title,
                     "text": body,
                     "deadline_s": 30,
                     "chat_id": task.chat_id,
@@ -55,6 +56,7 @@ def build_send_message_tool(*, redis_client: Any, task: TaskSpec):
                 "worker",
                 {
                     "task_id": task.task_id,
+                    "title": task.title,
                     "kind": "progress",
                     "detail": body,
                     "chat_id": task.chat_id,

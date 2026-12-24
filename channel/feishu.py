@@ -514,7 +514,15 @@ def parse_p2_message(
         create_time=create_time,
         thread_id=getattr(message, "thread_id", None) or None,
         attachments=[attachment] if attachment else [],
-        raw={"message_type": message_type, "content": content, "attachment": attachment},
+        raw={
+            "message_type": message_type,
+            "content": content,
+            "attachment": attachment,
+            # 引用回复：parent_id = 被引用消息，root_id = 引用链首条。gateway 入队时
+            # 据此把追问定向到所属任务；这里只透传，不做解析。
+            "parent_id": getattr(message, "parent_id", "") or "",
+            "root_id": getattr(message, "root_id", "") or "",
+        },
     )
 
 

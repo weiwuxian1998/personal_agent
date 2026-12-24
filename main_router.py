@@ -339,6 +339,7 @@ def _collect_reply_calls(messages: list[Any], trigger_message_id: str) -> list[d
                 "message_id": str(payload.get("message_id") or "") if payload.get("deduped") else "",
                 "reply_to": resolved_reply_to,
                 "slot": str(payload.get("slot") or ""),
+                "task_id": str(data.get("task_id") or ""),
             }
         )
     return calls
@@ -628,7 +629,13 @@ def _process_batch(
     # ReplyUser 的 reply_to=None 默认引用本批最后一条用户消息；没有用户消息时为空。
     trigger_message_id = _latest_user_message_id(events)
     current_message_id.set(trigger_message_id)
-    trace_id = next((e.trace_id for e in events if e.type == "user_message"), "") or ulid()
+    # 没有用户消息的批次（worker 回报/定时等）沿用事件自带的 trace（= 派发那轮的 trace），
+    # 让结果轮和最初的用户请求在 turns.jsonl / 前端里保持同一条归属线；都没有才新起。
+    trace_id = (
+        next((e.trace_id for e in events if e.type == "user_message"), "")
+        or next((e.trace_id for e in events if e.trace_id), "")
+        or ulid()
+    )
     current_trace_id.set(trace_id)
     turn_id = ulid()
 
@@ -665,6 +672,7 @@ def _process_batch(
             "text": item["text"],
             "message_id": item["message_id"],
             "reply_to": item["reply_to"],
+            "task_id": item["task_id"],
         }
         for item in reply_calls
     ]

@@ -51,6 +51,7 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
         quote: bool = False,
         idempotency_key: str | None = None,
         products: list[str] | None = None,
+        task_id: str | None = None,
     ) -> dict:
         """把一条消息发给用户。这是 router 唯一的用户出口。
 
@@ -71,6 +72,11 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
                 不会发出去。本地图片走飞书图片消息，其它文件走文件消息，URL 作为文本链接发出；
                 多个按顺序发送。文件不存在 / 超过平台上限（图片 10 MiB、其它 25 MiB）/
                 类型不支持时，会降级为把路径当文本发出去并说明原因。
+            task_id: 可选；这条消息在说哪个任务（摘要 / create_session / list_sessions
+                里的任务 id）。汇报任务的结果、提问、失败、关键进展时都应传它：
+                消息会绑定到该任务的话题串——没有触发用户消息的轮次会自动引用该任务
+                的第一条消息，用户引用其中任何一条追问也会定向路由回该任务。
+                与任务无关的闲聊、澄清不要传。
         """
         body = (text or "").strip()
         files = [str(item).strip() for item in (products or []) if str(item).strip()]
@@ -135,6 +141,10 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
             }
 
         trace = current_trace_id.get() or "notrace"
+        # 任务归属：接受裸 id 或 `worker:<id>`，空串视同未传。
+        task_ref = str(task_id or "").strip()
+        if task_ref.startswith("worker:"):
+            task_ref = task_ref.split(":", 1)[1]
         slot = idempotency_key or f"{trace}:{next(reply_index)}"
         key = f"{REPLY_IDEM_PREFIX}{slot}"
         if not redis_client.set(key, "pending", nx=True, ex=ttl_s):
@@ -182,6 +192,8 @@ def build_reply_user_tool(*, bus: Any, redis_client: Any, ttl_s: int = 86400):
                 "idem_slot": slot,
                 # 附件列表随事件一起落库/落日志，方便事后核对发过什么。
                 "products": files,
+                # gateway 据此挂话题串（anchor 引用）并登记 message→task 映射。
+                "task_id": task_ref,
             },
             trace_id=trace,
         )

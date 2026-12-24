@@ -206,6 +206,7 @@ def _notify_background(task: TaskSpec, redis_client: redis.Redis, event: dict[st
     bus = Bus(redis_client)
     payload = {
         "task_id": task.task_id,
+        "title": task.title,
         "kind": "background_done",
         "command_id": event.get("command_id"),
         "status": event.get("status"),

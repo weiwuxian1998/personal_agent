@@ -1,0 +1,4 @@
+# 统一行尾：仓库内文本一律按 LF 存储与检出
+# 目的：消除 Windows 上 core.autocrlf=true 导致「内容零差异却显示 M」的假阳性（如 config.py）
+# 二进制文件由 text=auto 自动识别，不受影响
+* text=auto eol=lf

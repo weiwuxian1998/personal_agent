@@ -343,10 +343,13 @@ body.is-resizing { cursor: col-resize; user-select: none; }
   box-shadow: 0 3px 18px rgba(0, 0, 0, .08);
 }
 .composer textarea {
-  flex: 1; min-height: 42px; max-height: 240px; resize: none;
+  flex: 1; min-height: 42px; resize: none;
   line-height: 1.6; padding: 10px 6px; overflow-y: auto;
   height: 42px; border: 0; box-shadow: none; background: transparent;
 }
+/* 输入框不再限制高度：消息特别长时让整个对话面板可滚动，避免发送按钮被裁掉 */
+.chat-panel .panel-box { overflow-y: auto; }
+.chat-panel .panel-body { min-height: 160px; }
 .composer textarea:focus { border-color: transparent; box-shadow: none; }
 .composer .btn { height: 42px; flex: none; min-width: 68px; border-radius: 10px; }
 .composer-attachments {

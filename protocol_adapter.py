@@ -789,11 +789,6 @@ def create_app() -> FastAPI:
                 {"ok": False, "error": "empty_text", "message": "消息不能为空"},
                 status_code=400,
             )
-        if len(text) > 8000:
-            return JSONResponse(
-                {"ok": False, "error": "text_too_long", "message": "单条网页消息最多 8000 字"},
-                status_code=400,
-            )
         if not text:
             text = "请查看附件。"
 

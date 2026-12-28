@@ -271,7 +271,7 @@ export default function Overview({ status, events }: { status: StatusSnapshot | 
     const el = composerRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(Math.max(el.scrollHeight, 42), 240)}px`;
+    el.style.height = `${Math.max(el.scrollHeight, 42)}px`;
   }, [draft]);
 
   /**

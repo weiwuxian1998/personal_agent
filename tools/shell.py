@@ -331,7 +331,7 @@ def _kill_tree(job: int | None, proc: subprocess.Popen) -> None:
             stderr=subprocess.DEVNULL,
             env=minimal_env(),
             creationflags=_CREATE_NO_WINDOW,
-            timeout=10,
+            timeout=5,
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -345,6 +345,36 @@ def _kill_tree(job: int | None, proc: subprocess.Popen) -> None:
         proc.kill()
     except OSError:
         pass
+
+
+def _reap_after_timeout(proc: subprocess.Popen) -> tuple[bytes, bytes]:
+    """杀树后回收管道，全程有上限；残留孙进程占着句柄也不无限等待。
+
+    之前这里在第二轮 communicate 超时后又调用了一次无超时的
+    `proc.communicate()`：只要还有后代进程持有 stdout/stderr 管道，调用就会
+    一直阻塞（实测 30 秒超时拖到近 2 分钟）。现在最多再等 3 秒，仍收不到 EOF
+    就放弃剩余输出并关闭本端管道。
+    """
+    try:
+        raw_out, raw_err = proc.communicate(timeout=3)
+        return raw_out or b"", raw_err or b""
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=1)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for stream in (proc.stdout, proc.stderr):
+        try:
+            if stream is not None:
+                stream.close()
+        except OSError:
+            pass
+    return b"", b""
 
 
 def _spawn_and_wait(
@@ -391,14 +421,7 @@ def _spawn_and_wait(
         except subprocess.TimeoutExpired:
             timed_out = True
             _kill_tree(job, proc)
-            try:
-                raw_out, raw_err = proc.communicate(timeout=10)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
-                raw_out, raw_err = proc.communicate()
+            raw_out, raw_err = _reap_after_timeout(proc)
     finally:
         if job:
             try:

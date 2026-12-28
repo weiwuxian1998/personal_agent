@@ -709,6 +709,12 @@ def _process_batch(
         except Exception:
             logger.warning("写 compact 记账失败（不影响本轮）", exc_info=True)
     bus.ack(batch)
+    # 成功处理完一批即视为已恢复：last_error 只代表「最近一次失败」，
+    # 不清掉会像 2026-11-23 那次崩栈一样长期挂在状态面板上误导判断。
+    try:
+        command_client.hdel(ROUTER_STATE_KEY, "last_error")
+    except Exception:
+        logger.warning("清除 last_error 失败（不影响本轮）", exc_info=True)
     return bool(reply)
 
 

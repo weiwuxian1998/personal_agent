@@ -157,6 +157,22 @@ python protocol_adapter.py
 
 日常运维：`status-gateway.cmd` / `stop-gateway.cmd`；日志 `logs\gateway-live.log`（`log_rotation.py` 负责轮转）。**严禁同时跑两个 gateway**（飞书长连接对同应用单播分流，多实例表现为随机丢消息）；启动脚本自带单实例检查。详细排查见 `docs/OPERATIONS.md`。
 
+### 2.8 一键启动本机全部服务
+
+便携部署（Redis 在 `.runtime\redis`、PostgreSQL 数据目录在 `.runtime\pgdata`）可以直接双击：
+
+```text
+scripts\start-all.cmd
+```
+
+或命令行运行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\start-all.ps1
+```
+
+脚本按顺序检查并启动 **Redis → PostgreSQL → Adapter → Gateway**，已运行的服务会跳过；Router 仍由 gateway 按需拉起。默认路径可用环境变量 `REDIS_HOME` / `PG_BIN` / `PGDATA` 覆盖。启动日志分别写入 `logs\redis-live.log`、`logs\postgres-live.log`。
+
 ## 3. 部署验收清单（给自动化智能体）
 
 按序执行，全部满足才算部署成功：
